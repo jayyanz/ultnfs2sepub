@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in the game or the patch does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please use the **debug build** for the test if you can, and attach its `ultnfs2se.log`
+        (it records your Windows version, CPU, memory, graphics and sound devices and their drivers).
+        Do not attach game files.
+  - type: input
+    id: build
+    attributes:
+      label: Patch build
+      description: Release or pre-release name, normal or debug build
+      placeholder: "v1 debug"
+    validations:
+      required: true
+  - type: input
+    id: exe
+    attributes:
+      label: Game exe version or SHA-1
+      description: The supported exe is NFS2SEA.EXE, 975,360 bytes, SHA-1 b71687d01966171bcdd5d653a9beaaf028fc1e2d
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 98 SE"
+    validations:
+      required: true
+  - type: input
+    id: graphics
+    attributes:
+      label: Graphics card and renderer
+      description: Card, memory, Glide driver version; real hardware or emulator (86Box set-up)
+      placeholder: "3dfx Voodoo3 3000 16 MB, 3dfx Glide driver 1.04, real hardware"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Car, track, camera view, race options, and what you did
+      placeholder: |
+        1. Single race, Ferrari F50, Proving Grounds
+        2. Press C to the cockpit view
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Debug log or crash report
+      description: Attach `ultnfs2se.log`, `dashlog.txt` and `ultnfs2se_crash.txt` from the game folder (drag the files here)

@@ -1,0 +1,46 @@
+# Never committed: game files, disc images, build output, logs, crash reports, test output.
+# Built DLLs go in GitHub Releases; crash reports go on their issue.
+
+# game files
+*.exe
+*.EXE
+*.dll
+*.DLL
+*.qfs
+*.QFS
+*.fsh
+*.FSH
+*.viv
+*.VIV
+*.dct
+*.DCT
+INSTALL.NFS
+INSTALL.WIN
+install.win
+# disc images
+*.iso
+*.ISO
+*.bin
+*.BIN
+*.cue
+*.CUE
+*.img
+*.mdf
+*.mds
+*.ccd
+# build output
+/out/
+*.o
+*.obj
+*.map
+*.lst
+*.def
+# logs, crash reports, test output
+*.log
+dashlog.txt
+ultnfs2se_crash.txt
+ultnfs2se_exe.txt
+ultnfs2se_testcrash.txt
+*.png
+__pycache__/
+*.pyc

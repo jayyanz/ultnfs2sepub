@@ -1,0 +1,1123 @@
+// Cockpit dashboard for NFS2SEA.EXE: C++ port of the tested assembly cockpit (milestones 1 to 14).
+//
+// What it draws, in cockpit view (camera mode 0, single screen), on top of the 3D view and
+// under the HUD:
+//   the static dash (dashNN "dash" shape, 640x480, tiled into 256x256 textures), the Lotus GT1
+//   body panels (car 7), the rev and speed needles and their pivot caps, the Ferrari 355 gear
+//   readout (car 2), the Ford Indigo digital readouts (car 4), the rear-view mirror placed in the
+//   dash's mirror glass (and the McLaren F1's second, left mirror), and the steering wheel.
+// Each piece follows the software version's cockpit.
+//
+// Floating point: computed in long double and rounded to float where the assembly stored a
+// float, so the results are identical to the tested assembly under the game's FPU settings
+// (needs -fexcess-precision=standard on x87).
+#include "common.h"
+#include "game.h"
+
+// ---- constants ----
+enum {
+    ST_TEXTURE = 0x01, ST_DEPTH = 0x0a,
+    TILE_BYTES = 0x20008, MAXTILES = 52, NWHEEL = 11, NGEAR = 8, NDIG = 14, NGLYPH = 13,
+    DIG_CAR = 4, HD_CAR = 7, MIR1_CAR = 0, RECOL_CAR = 5, GEAR_CAR = 2,
+    MIR_X0 = 486, MIR_Y0 = 40, MIR_W = 150, MIR_H = 70, MAXPAD = 8,
+};
+
+struct Vertex {                 // THRASH vertex, 0x20 bytes
+    float x, y;
+    u32 z;
+    u32 oow;                    // 0x3f7fff00
+    u32 argb;
+    u32 pad;
+    float s, t;
+};
+
+struct Tile {                   // one textured screen rectangle, 0x38 bytes
+    float x0, y0, x1, y1;       // screen rectangle
+    float s1, t1;               // texture extent
+    u8 rec[0x20];               // texture record from G_MKTEX; handle at +0x14
+};
+
+struct Gauge {                  // a needle gauge
+    int cx, cy, len, max;       // centre, needle length, index of the last tip
+    u32 main, edge;             // ARGB
+    int tipx, tipy;             // current tip
+    int ang[16];                // tip angles, 1024 per circle
+};
+
+static u32 rec_handle(const u8 *rec) { return *(const u32 *)(rec + 0x14); }
+
+// shape header (FSH): type +0, width +4, height +6, position +12/+14 (10 bits), pixels +16
+static inline u32 sh_w(const u8 *s) { return *(const unsigned short *)(s + 4); }
+static inline u32 sh_h(const u8 *s) { return *(const unsigned short *)(s + 6); }
+
+// ---- state (names as in the assembly) ----
+static const u32 st_scale_bits = 0x3b808101;    // 1 / (255 * 0.99998474)
+static int  state;                  // 0 none, 1 loaded, 2 ready, 3 failed
+static u32  archive;
+static u8  *dashshp, *palshp;
+static int  ntiles, ndash, ndash_need, nwheel_tiles;
+static int  wheel_ok, wheel_tiles_ok, wheel_all, wheel_cnt, wheel_first;   // wheel_first: tile index
+static int  last_frame = -1;
+static u32  save_size, save_pal;
+static int  last_hook = -1, drawn, reason;
+static int  mt_sx, mt_sy, mt_tx, mt_ty, mt_w, mt_h, mt_skip;
+static u32  mt_ts = 256;
+static float mt_sc;
+static u8  *wheel_shp[NWHEEL];
+static const char wheel_names[NWHEEL][8] = { "04cw", "12cw", "18cw", "27cw", "38cw",
+                                             "04cc", "12cc", "18cc", "27cc", "38cc", "00cc" };
+static Vertex vtx[4] = { { 0, 0, 0, 0x3f7fff00, 0xffffffff, 0, 0, 0 }, { 0, 0, 0, 0x3f7fff00, 0xffffffff, 0, 0, 0 },
+                         { 0, 0, 0, 0x3f7fff00, 0xffffffff, 0, 0, 0 }, { 0, 0, 0, 0x3f7fff00, 0xffffffff, 0, 0, 0 } };
+static Vertex nvtx[4] = { { 0, 0, 0, 0x3f7fff00, 0xffffffff, 0, 0, 0 }, { 0, 0, 0, 0x3f7fff00, 0xffffffff, 0, 0, 0 },
+                          { 0, 0, 0, 0x3f7fff00, 0xffffffff, 0, 0, 0 }, { 0, 0, 0, 0x3f7fff00, 0xffffffff, 0, 0, 0 } };
+static int  needles_ok;
+static int  ncaps, caps_first;
+static u8  *cap_shp[2];
+static u32  cartype;
+static int  ngear, gear_first, gear_found;
+static int  mir_ok;
+static u32  paint;
+static u32  hd_arch;
+static u8  *hd_ext[2], *hd_pal;
+static int  nhd, hd_first;
+static u8   rgbpal[768];
+static int  mir_fresh, mpad, npad, mir_now;
+static u8  *mirshp;
+static int  mir_x, mir_y, mf_x, mf_y, mf_w, mf_h, glass, gx0, gy0, gx1, gy1;
+static int  nmirf, mirf_first, ncover, cover_first, ncover_px;
+static u8  *mir1shp;
+static int  mir1_ok, nmir1, mir1_first, nlglass;
+static int  dig_ok, dig_found, dig_first, white_ok;
+static u32  tach_col;
+static int  dig_pts[10];
+static u8  *dig_shp[NDIG];
+static const char dig_names[NDIG][8] = { "dig0", "dig1", "dig2", "dig3", "dig4", "dig5", "dig6", "dig7",
+                                         "dig8", "dig9", "digN", "digR", "digC", "tach" };
+static const char gear_chars[8] = { 'R', 'N', '1', '2', '3', '4', '5', '6' };
+static char strbuf[16];
+static u8  *gear_shp[NGEAR];
+static const char gear_names[NGEAR][8] = { "r   ", "n   ", "1   ", "2   ", "3   ", "4   ", "5   ", "6   " };
+static u8   whiterec[0x20];
+static Gauge gaugeA, gaugeB;
+static u32  whitepal[256];
+static const char str_ext0[8] = "ext0", str_ext1[8] = "ext1", str_hdpal[8] = "0000";
+static const char str_mirr[8] = "mirr", str_mir1[8] = "mir1";
+
+static Tile tiles[MAXTILES];
+static char pathbuf[260];
+static char logbuf[512];
+static u8   tilebuf[16 + 256 * 256];
+static u8   covershp[16 + 256 * 256];
+static u32  hist[256];
+static unsigned short sbuf[MIR_W * MIR_H], mbuf[MIR_W * MIR_H], lbuf[MIR_W * MIR_H];
+static u8   mmask[MIR_W * MIR_H], lmask[MIR_W * MIR_H];
+static unsigned short pbuf[MAXPAD * MIR_H];
+static u8   pmask[MAXPAD * MIR_H];
+
+// ---- log: dashlog.txt in the game folder, as the assembly builds wrote it ----
+static void log_write(void)
+{
+    HANDLE h = CreateFileA("dashlog.txt", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    SetFilePointer(h, 0, NULL, FILE_END);
+    int n = lstrlenA(logbuf);
+    logbuf[n] = '\r'; logbuf[n + 1] = '\n';
+    DWORD w;
+    WriteFile(h, logbuf, (DWORD)(n + 2), &w, NULL);
+    CloseHandle(h);
+}
+#ifdef ULT_LOGGING
+// dashlog.txt keeps the assembly builds' format (the comparison tests check it line for line);
+// every line also goes into ultnfs2se.log with its time, so one file has the whole session
+#define LOG(...) do { game_sprintf(logbuf, __VA_ARGS__); ult_log("dash| %s", logbuf); log_write(); } while (0)
+#else
+#define LOG(...) do { } while (0)   // normal build: no dashlog.txt
+#endif
+
+// ---- small helpers ----
+static inline int fist(long double v)          // x87 fistp: current rounding mode
+{
+    int r;
+    __asm__ ("fistpl %0" : "=m"(r) : "t"(v) : "st");
+    return r;
+}
+static inline long double fsqrt(long double v)
+{
+    long double r;
+    __asm__ ("fsqrt" : "=t"(r) : "0"(v));
+    return r;
+}
+
+// (a * b) >> 16, rounded (as the software version)
+static inline int mulfix(int a, int b)
+{
+    long long p = (long long)a * b;
+    u32 lo = (u32)p, hi = (u32)((unsigned long long)p >> 32);
+    return (int)((hi << 16) + (lo >> 16) + ((lo >> 15) & 1));
+}
+
+// angle (1024 per circle) -> sin * 65536 (the game's sine table)
+static inline int sinfix(int a)
+{
+    u32 low = (u32)a & 0xff;
+    u32 idx = (a & 0x100) ? 256 - low : low;
+    int v = GAME_I32(G_SINTAB + idx * 4);
+    return (a & 0x200) ? -v : v;
+}
+
+static inline float f32bits(u32 b) { union { u32 u; float f; } x; x.u = b; return x.f; }
+
+// free texture memory in bytes (0 if none)
+static u32 tex_free(void)
+{
+    u32 top = thrash_texmax(0);
+    u32 next = GAME_U32(G_TEXNEXT);
+    return top >= next ? top - next : 0;
+}
+
+static void wheel_pos(const u8 *s)       // mt_sx / mt_sy = screen position from the shape header
+{
+    mt_sx = *(const unsigned short *)(s + 12) & 0x3ff;
+    mt_sy = *(const unsigned short *)(s + 14) & 0x3ff;
+}
+
+static void conv_begin(void)
+{
+    save_size = GAME_U32(G_TEX_SIZE);
+    save_pal = GAME_U32(G_TEX_PAL);
+    GAME_U32(G_TEX_SIZE) = 256;
+    GAME_U32(G_TEX_PAL) = (u32)(palshp + 16);
+}
+static void conv_end(void)
+{
+    GAME_U32(G_TEX_SIZE) = save_size;
+    GAME_U32(G_TEX_PAL) = save_pal;
+}
+
+// ---- tiling ----
+static void tile_dims(const u8 *s)
+{
+    u32 w = sh_w(s) - (u32)mt_tx, h = sh_h(s) - (u32)mt_ty;
+    mt_w = (int)(w <= mt_ts ? w : mt_ts);
+    mt_h = (int)(h <= mt_ts ? h : mt_ts);
+}
+
+static int tile_scan(const u8 *s)        // 1 if any pixel of the current tile is not 0xff
+{
+    u32 sw = sh_w(s);
+    for (u32 y = 0; y < (u32)mt_h; y++) {
+        const u8 *row = s + 16 + (mt_ty + y) * sw + mt_tx;
+        for (u32 x = 0; x < (u32)mt_w; x++) if (row[x] != 0xff) return 1;
+    }
+    return 0;
+}
+
+static int count_tiles(const u8 *s)
+{
+    int n = 0;
+    for (mt_ty = 0; ; ) {
+        for (mt_tx = 0; ; ) {
+            tile_dims(s);
+            if (tile_scan(s)) n++;
+            mt_tx += mt_ts;
+            if (!((u32)mt_tx < sh_w(s))) break;
+        }
+        mt_ty += mt_ts;
+        if (!((u32)mt_ty < sh_h(s))) break;
+    }
+    return n;
+}
+
+// 8-bit shape s at screen (mt_sx, mt_sy) -> mt_ts-sized tiles appended to tiles[]
+static void make_tiles(const u8 *s)
+{
+    mt_sc = (float)((long double)f32bits(st_scale_bits) * 256.0f / (long double)(int)mt_ts);
+    u32 sw = sh_w(s);
+    for (mt_ty = 0; ; ) {
+        for (mt_tx = 0; ; ) {
+            tile_dims(s);
+            if ((!mt_skip || tile_scan(s)) && ntiles < MAXTILES) {
+                *(u32 *)(tilebuf + 0) = 0x7b;
+                *(unsigned short *)(tilebuf + 4) = (unsigned short)mt_ts;
+                *(unsigned short *)(tilebuf + 6) = (unsigned short)mt_ts;
+                *(u32 *)(tilebuf + 8) = 0;
+                *(u32 *)(tilebuf + 12) = 0;
+                for (u32 y = 0; y < mt_ts; y++) {
+                    u8 *dst = tilebuf + 16 + y * mt_ts;
+                    const u8 *src = s + 16 + (mt_ty + y) * sw + mt_tx;
+                    for (u32 x = 0; x < mt_ts; x++)
+                        dst[x] = (y < (u32)mt_h && x < (u32)mt_w) ? src[x] : 0xff;
+                }
+                GAME_U32(G_TEX_SIZE) = mt_ts;           // converter: TxT, no resampling
+                Tile *t = &tiles[ntiles];
+                game_mktex(tilebuf, t->rec);
+                int x = mt_sx + mt_tx, y = mt_sy + mt_ty;
+                t->x0 = (float)x;
+                t->x1 = (float)((long double)x + mt_w);
+                t->y0 = (float)y;
+                t->y1 = (float)((long double)y + mt_h);
+                t->s1 = (float)((long double)mt_w * mt_sc);
+                t->t1 = (float)((long double)mt_h * mt_sc);
+                ntiles++;
+            }
+            mt_tx += mt_ts;
+            if (!((u32)mt_tx < sw)) break;
+        }
+        mt_ty += mt_ts;
+        if (!((u32)mt_ty < sh_h(s))) break;
+    }
+}
+
+// one tile of size T (smallest power of two >= max(w, h), 16..256) at the shape's position
+static void small_tile(const u8 *s)
+{
+    if (!s || s[0] != 0x7b) return;
+    u32 m = sh_w(s) >= sh_h(s) ? sh_w(s) : sh_h(s);
+    u32 t = 16;
+    while (t < m) t <<= 1;
+    if (t > 256) return;
+    mt_ts = t;
+    wheel_pos(s);
+    mt_skip = 0;
+    make_tiles(s);
+}
+
+static void draw_tiles(const Tile *t, int n)
+{
+    for (; n > 0; n--, t++) {
+        u32 h = rec_handle(t->rec);
+        if (h != GAME_U32(G_CUR_TEX)) {
+            GAME_U32(G_CUR_TEX) = h;
+            thrash_setstate(ST_TEXTURE, h);
+        }
+        vtx[0].x = vtx[3].x = t->x0;
+        vtx[1].x = vtx[2].x = t->x1;
+        vtx[0].y = vtx[1].y = t->y0;
+        vtx[2].y = vtx[3].y = t->y1;
+        vtx[1].s = vtx[2].s = t->s1;
+        vtx[2].t = vtx[3].t = t->t1;
+        thrash_drawquad(&vtx[0], &vtx[1], &vtx[2], &vtx[3]);
+    }
+}
+
+// steering angle -> wheel frame index 2..12 (thresholds as the software version)
+static int wheel_frame(int a)
+{
+    int f = 2;
+    if (a < 0) { a = -a; if (!GAME_U32(G_MIRRORED)) f = 7; }
+    else if (GAME_U32(G_MIRRORED)) f = 7;
+    if (a < 3) return 12;
+    if (a < 10) return f;
+    if (a < 40) return f + 1;
+    if (a < 60) return f + 2;
+    if (a < 90) return f + 3;
+    return f + 4;
+}
+
+// ---- white texture, needles ----
+static void make_white(void)
+{
+    if (white_ok) return;
+    if (tex_free() < 0x1000) return;
+    u32 size = GAME_U32(G_TEX_SIZE), pal = GAME_U32(G_TEX_PAL);
+    for (int i = 0; i < 256; i++) whitepal[i] = 0xffffffffu;   // all white (as the assembly's data)
+    GAME_U32(G_TEX_SIZE) = 16;
+    GAME_U32(G_TEX_PAL) = (u32)whitepal;
+    *(u32 *)(tilebuf + 0) = 0x7b;
+    *(u32 *)(tilebuf + 4) = 16 | (16 << 16);
+    *(u32 *)(tilebuf + 8) = 0;
+    *(u32 *)(tilebuf + 12) = 0;
+    ult_memset(tilebuf + 16, 0, 256);
+    game_mktex(tilebuf, whiterec);
+    GAME_U32(G_TEX_PAL) = pal;
+    GAME_U32(G_TEX_SIZE) = size;
+    white_ok = 1;
+}
+
+static int isqrt(int v)                   // floor(sqrt(v)), as the assembly computed it
+{
+    u32 c = (u32)fist(fsqrt((long double)v));
+    while ((u32)(c * c) > (u32)v) c--;
+    while ((u32)((c + 1) * (c + 1)) <= (u32)v) c++;
+    return (int)c;
+}
+
+static void gauge_init(const int *p, Gauge *g, int n)
+{
+    g->cx = p[0]; g->cy = p[1];
+    g->max = n - 1;
+    int dx = p[2] - g->cx, dy = p[3] - g->cy;
+    g->len = isqrt((int)((u32)dx * (u32)dx + (u32)dy * (u32)dy));
+    for (int i = 0; i < n; i++)
+        g->ang[i] = game_atan2(-(p[2 + 2 * i + 1] - g->cy), p[2 + 2 * i] - g->cx);
+    const u8 *c = (const u8 *)(G_NEEDLECOL + cartype * 6);
+    g->main = 0xff000000u | (u32)c[0] << 16 | (u32)c[1] << 8 | c[2];
+    g->edge = 0xff000000u | (u32)c[3] << 16 | (u32)c[4] << 8 | c[5];
+}
+
+static int gauge_angle(const Gauge *g, int v)
+{
+    if (v < 0) v = 0;
+    int i = v >> 16;
+    if (!(i < g->max)) return g->ang[g->max];
+    int d = (int)(((u32)(g->ang[i] - g->ang[i + 1]) & 0xff) * ((u32)v & 0xffff)) >> 16;
+    return g->ang[i] - d;
+}
+
+static void gauge_tip(Gauge *g, int a)
+{
+    g->tipy = g->cy - mulfix(sinfix(a), g->len);
+    g->tipx = mulfix(sinfix(a + 0x100), g->len) + g->cx;
+}
+
+static void needle_one(const Gauge *g, float ux, float uy, float hw, float ext, u32 col)
+{
+    float ax = (float)((long double)g->cx - (long double)ux * ext);
+    float ay = (float)((long double)g->cy - (long double)uy * ext);
+    float bx = (float)((long double)g->tipx + (long double)ux * ext);
+    float by = (float)((long double)g->tipy + (long double)uy * ext);
+    float ox = (float)(-((long double)uy * hw));
+    float oy = (float)((long double)ux * hw);
+    nvtx[0].x = (float)((long double)ax + ox); nvtx[0].y = (float)((long double)ay + oy);
+    nvtx[1].x = (float)((long double)bx + ox); nvtx[1].y = (float)((long double)by + oy);
+    nvtx[2].x = (float)((long double)bx - ox); nvtx[2].y = (float)((long double)by - oy);
+    nvtx[3].x = (float)((long double)ax - ox); nvtx[3].y = (float)((long double)ay - oy);
+    nvtx[0].argb = nvtx[1].argb = nvtx[2].argb = nvtx[3].argb = col;
+    thrash_drawquad(&nvtx[0], &nvtx[1], &nvtx[2], &nvtx[3]);
+}
+
+// edge quad (half width 1.5, ends extended by 1), then the core (half width 0.5)
+static void needle_quads(const Gauge *g)
+{
+    long double dx = (long double)g->tipx - g->cx, dy = (long double)g->tipy - g->cy;
+    float fdx = (float)dx, fdy = (float)dy;
+    long double len = fsqrt(dx * dx + dy * dy);
+    float flen = (float)len;
+    if (len == 0) return;                                   // zero-length needle
+    float ux = (float)((long double)fdx / flen);
+    float uy = (float)((long double)fdy / flen);
+    needle_one(g, ux, uy, 1.5f, 1.0f, g->edge);
+    needle_one(g, ux, uy, 0.5f, 0.0f, g->main);
+}
+
+static void draw_needles(u8 *car)
+{
+    gauge_tip(&gaugeA, gauge_angle(&gaugeA, (int)(*(u32 *)(car + CAR_REV) * 65u)));
+    gauge_tip(&gaugeB, gauge_angle(&gaugeB, mulfix(*(int *)(car + CAR_SPEED), 0x1eb8)));
+    u32 h = rec_handle(whiterec);
+    if (h != GAME_U32(G_CUR_TEX)) { GAME_U32(G_CUR_TEX) = h; thrash_setstate(ST_TEXTURE, h); }
+    needle_quads(&gaugeA);
+    needle_quads(&gaugeB);
+}
+
+static void needles_setup(void)
+{
+    needles_ok = 0;
+    if (cartype == 4) return;                   // digital dash: no needles (as the software version)
+    u8 *a = dashshp;
+    u32 next = *(u32 *)a >> 8;
+    if (next) {
+        a += next;
+        if (a[0] == 0x7c && *(u32 *)(a + 4) >= 29) {
+            const int *p = (const int *)(a + 8);
+            gauge_init(p, &gaugeA, 11);
+            gauge_init(p + 24, &gaugeB, 16);
+            make_white();
+            if (white_ok) {
+                needles_ok = 1;
+                LOG("  needles: rev centre (%d,%d) len %d, speed centre (%d,%d) len %d",
+                    gaugeA.cx, gaugeA.cy, gaugeA.len, gaugeB.cx, gaugeB.cy, gaugeB.len);
+                return;
+            }
+        }
+    }
+    LOG("  needles: none for this car");
+}
+
+// ---- pivot caps, gear readout (car 2), digital dash (car 4) ----
+static void caps_setup(void)
+{
+    ncaps = 0;
+    if (cartype == 3 || cartype == 4) return;
+    if (tex_free() < 0x10000) return;
+    caps_first = ntiles;
+    for (int i = 0; i < 2; i++) small_tile(cap_shp[i]);
+    ncaps = ntiles - caps_first;
+    LOG("  pivot caps: %d", ncaps);
+}
+
+static void gear_setup(void)
+{
+    ngear = 0;
+    if (gear_found != NGEAR) return;
+    if (tex_free() < 0x10000) return;
+    gear_first = ntiles;
+    int i;
+    for (i = 0; i < NGEAR; i++) {
+        small_tile(gear_shp[i]);
+        if (ntiles - gear_first != i + 1) break;
+    }
+    if (i == NGEAR) ngear = NGEAR;
+    LOG("  gear readout: tiles=%d enabled=%d", ntiles - gear_first, ngear);
+}
+
+static void digital_setup(void)
+{
+    dig_ok = 0;
+    if (dig_found != NDIG) return;
+    u8 *a = dashshp;
+    u32 next = *(u32 *)a >> 8;
+    if (!next) return;
+    a += next;
+    if (a[0] != 0x7c || *(u32 *)(a + 4) < 5) return;
+    ult_memcpy(dig_pts, a + 8, sizeof dig_pts);
+    const u8 *tach = dig_shp[13];
+    if (tach[0] != 0x7b) return;
+    tach_col = *(u32 *)(palshp + 16 + tach[16] * 4) | 0xff000000u;
+    make_white();
+    if (!white_ok) return;
+    if (tex_free() < 0x10000) return;
+    dig_first = ntiles;
+    int i;
+    for (i = 0; i < NGLYPH; i++) {
+        small_tile(dig_shp[i]);
+        if (ntiles - dig_first != i + 1) break;
+    }
+    if (i == NGLYPH) dig_ok = 1;
+    LOG("  digital dash: glyph tiles=%d enabled=%d tach (%d,%d)-(%d,%d)", ntiles - dig_first, dig_ok,
+        dig_pts[0], dig_pts[1], dig_pts[2], dig_pts[3]);
+}
+
+static void itoa_s(int v, char *buf)
+{
+    char *p = buf;
+    u32 u = (u32)v;
+    if (v < 0) { *p++ = '-'; u = 0u - u; }
+    char *s = p;
+    do { *p++ = (char)('0' + u % 10); u /= 10; } while (u);
+    *p = 0;
+    for (char *e = p - 1; s < e; s++, e--) { char c = *s; *s = *e; *e = c; }
+}
+
+// right-aligned at edx, top ebx; chars without a glyph use bit1's width
+static void draw_string(int right, int top)
+{
+    int n = lstrlenA(strbuf);
+    while (n > 0) {
+        u8 c = (u8)strbuf[--n];
+        int g;
+        if (c == 'N') g = 10;
+        else if (c == 'R') g = 11;
+        else if (c == 0xb0) g = 12;
+        else if ((u32)(c - '0') < 10) g = c - '0';
+        else {
+            if (cap_shp[0]) right -= (int)sh_w(cap_shp[0]);
+            continue;
+        }
+        right -= (int)sh_w(dig_shp[g]);
+        Tile t = tiles[dig_first + g];
+        long double w = (long double)t.x1 - t.x0, h = (long double)t.y1 - t.y0;
+        t.x0 = (float)right;
+        t.x1 = (float)(w + right);
+        t.y0 = (float)top;
+        t.y1 = (float)(h + top);
+        draw_tiles(&t, 1);
+    }
+}
+
+static void draw_digital(u8 *car)
+{
+    u32 g = car[CAR_GEAR];
+    if (g < 8) { strbuf[0] = gear_chars[g]; strbuf[1] = 0; draw_string(dig_pts[8], dig_pts[9]); }
+    // speed: fixed multiply as the software version, then / 65536 rounded towards zero
+    int sp = mulfix((int)GAME_U32(G_SPEEDFAC), *(int *)(car + CAR_SPEED));
+    if (sp < 0) sp += 0xffff;
+    sp >>= 16;
+    itoa_s(sp, strbuf);
+    draw_string(dig_pts[6], dig_pts[7]);
+    *(u32 *)strbuf = 0x00b03236;                // "62" and the degree sign
+    draw_string(dig_pts[4], dig_pts[5]);
+    // tach bar
+    u8 *spec = *(u8 **)(car + CAR_SPEC);
+    if (!spec) return;
+    int maxrev = *(int *)(spec + SPEC_MAXREV);
+    if (!maxrev) return;
+    int range = dig_pts[2] - dig_pts[0];
+    int q = (int)((u32)*(int *)(car + CAR_REV) * (u32)range) / maxrev;
+    if (q > range) q = range;
+    if (q <= 0) return;
+    int x1 = q + dig_pts[0];
+    u32 h = rec_handle(whiterec);
+    if (h != GAME_U32(G_CUR_TEX)) { GAME_U32(G_CUR_TEX) = h; thrash_setstate(ST_TEXTURE, h); }
+    nvtx[0].x = nvtx[3].x = (float)dig_pts[0];
+    nvtx[1].x = nvtx[2].x = (float)x1;
+    nvtx[0].y = nvtx[1].y = (float)dig_pts[1];
+    nvtx[2].y = nvtx[3].y = (float)dig_pts[3];
+    nvtx[0].argb = nvtx[1].argb = nvtx[2].argb = nvtx[3].argb = tach_col;
+    thrash_drawquad(&nvtx[0], &nvtx[1], &nvtx[2], &nvtx[3]);
+}
+
+// ---- paint recolour: palette shape -> RGB -> paint -> back ----
+static void recolour(u8 *pal)
+{
+    if (pal[0] != 0x2a) return;
+    u8 *e = pal + 16;
+    for (int i = 0; i < 256; i++) {
+        rgbpal[i * 3 + 2] = e[i * 4 + 0];
+        rgbpal[i * 3 + 1] = e[i * 4 + 1];
+        rgbpal[i * 3 + 0] = e[i * 4 + 2];
+    }
+    paint = GAME_U32(G_PAINT + GAME_U32(G_SLOT) * 64);
+    game_recolour(cartype, paint, rgbpal, 256);
+    for (int i = 0; i < 256; i++) {
+        e[i * 4 + 0] = rgbpal[i * 3 + 2];
+        e[i * 4 + 1] = rgbpal[i * 3 + 1];
+        e[i * 4 + 2] = rgbpal[i * 3 + 0];
+    }
+    LOG("  dash recoloured to paint %d", paint);
+}
+
+// Lotus GT1 body panels: HD palette to the paint, ext0 / ext1 tiled with it
+static void hd_tiles(void)
+{
+    nhd = 0;
+    if (!hd_pal || !hd_ext[0] || !hd_ext[1]) return;
+    if (tex_free() < 0x40000) return;
+    recolour(hd_pal);
+    u32 pal = GAME_U32(G_TEX_PAL);
+    GAME_U32(G_TEX_PAL) = (u32)(hd_pal + 16);
+    hd_first = ntiles;
+    small_tile(hd_ext[0]);
+    small_tile(hd_ext[1]);
+    GAME_U32(G_TEX_PAL) = pal;
+    int n = ntiles - hd_first;
+    if (n == 2) nhd = n;
+    LOG("  body panels ext0/ext1: tiles=%d", n);
+}
+
+// ---- rear-view mirror (milestones 7, 10, 14) ----
+// The game renders its mirror view (150x70) into the back buffer before the HUD. In cockpit
+// view mirror_pos moves it onto the dash's mirror glass and saves the pixels it covers; at HUD
+// time mirror_restore keeps the mirror on the glass pixels only and puts the forward view back
+// elsewhere, then the mirror frame tile (glass punched out) is drawn over it.
+static int mirror_active(void)
+{
+    return mir_ok && state == 2 && GAME_U32(G_SPLIT) != 1 && GAME_U8(G_CAMMODE0) == 0;
+}
+
+// glass columns left of the view (glass wider than MIR_W: DSH01), filled from the view's edge
+static void mirror_pad_prep(const u8 *s, int w, int h)
+{
+    mpad = 0; npad = 0;
+    ult_memset(pmask, 0, sizeof pmask);
+    int p = mir_x - gx0 - mf_x;
+    if (p > 0) {
+        if (p > MAXPAD) p = MAXPAD;
+        if (p > mir_x) p = mir_x;
+        if (p > 0) {
+            mpad = p;
+            for (int r = 0; r < MIR_H; r++)
+                for (int c = 0; c < mpad; c++) {
+                    int x = mir_x - mpad + c - mf_x, y = mir_y + r - mf_y;
+                    if (x < 0 || x >= w || y < 0 || y >= h) continue;
+                    if (s[16 + y * w + x] != (u32)glass) continue;
+                    pmask[r * MAXPAD + c] = 1;
+                    npad++;
+                }
+        }
+    }
+    LOG("  mirror: glass left of the view, %d columns, %d pixels filled from the view edge", mpad, npad);
+}
+
+static void mirror_pad_fill(void)
+{
+    if (!mpad || !npad) return;
+    int x = mir_x - mpad;
+    thrash_lfbread(x, mir_y, mpad, MIR_H, pbuf);
+    for (int r = 0; r < MIR_H; r++) {
+        unsigned short v = mbuf[r * MIR_W];
+        for (int c = 0; c < mpad; c++) if (pmask[r * MAXPAD + c]) pbuf[r * mpad + c] = v;
+    }
+    thrash_lfbwrite(x, mir_y, mpad, MIR_H, pbuf);
+}
+
+static void mirror_prep(void)
+{
+    mir_ok = 0;
+    u8 *s = mirshp;
+    if (s && s[0] == 0x7b) {
+        int w = (int)sh_w(s), h = (int)sh_h(s);
+        if (w >= 2 && h >= 2 && w <= 256 && h <= 256) {
+            mf_w = w; mf_h = h;
+            wheel_pos(s);
+            mf_x = mt_sx; mf_y = mt_sy;
+            ult_memset(hist, 0, sizeof hist);
+            for (int i = 0; i < w * h; i++) hist[s[16 + i]]++;
+            int best = 0;
+            for (int i = 0; i < 255; i++) if (hist[i] > hist[best]) best = i;      // 255 = transparent
+            if (hist[best]) {
+                glass = best;
+                gx0 = 99999; gy0 = 99999; gx1 = -1; gy1 = -1;
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                        if (s[16 + y * w + x] == (u32)glass) {
+                            if (x < gx0) gx0 = x;
+                            if (x > gx1) gx1 = x;
+                            if (y < gy0) gy0 = y;
+                            if (y > gy1) gy1 = y;
+                        }
+                // view rect: right edge on the glass's right edge, centred vertically, on screen
+                int vx = gx1 + mf_x + 1 - MIR_W;
+                if (vx < 0) vx = 0;
+                if (vx > 640 - MIR_W) vx = 640 - MIR_W;
+                mir_x = vx;
+                int vy = ((gy0 + gy1 + 1) >> 1) + mf_y - MIR_H / 2;
+                if (vy < 0) vy = 0;
+                if (vy > 480 - MIR_H) vy = 480 - MIR_H;
+                mir_y = vy;
+                mirror_pad_prep(s, w, h);
+                // glass mask over the view rect
+                for (int r = 0; r < MIR_H; r++)
+                    for (int c = 0; c < MIR_W; c++) {
+                        int i = r * MIR_W + c;
+                        mmask[i] = 0;
+                        int x = mir_x + c - mf_x, y = mir_y + r - mf_y;
+                        if (x < 0 || x >= w || y < 0 || y >= h) continue;
+                        if (s[16 + y * w + x] == (u32)glass) mmask[i] = 1;
+                    }
+                // cover shape (dash pixels under the glass); glass punched out of the frame and the dash
+                *(u32 *)(covershp + 0) = 0x7b;
+                *(unsigned short *)(covershp + 4) = (unsigned short)w;
+                *(unsigned short *)(covershp + 6) = (unsigned short)h;
+                *(u32 *)(covershp + 8) = *(u32 *)(s + 8);
+                *(u32 *)(covershp + 12) = *(u32 *)(s + 12);
+                ncover_px = 0;
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++) {
+                        int i = y * w + x;
+                        covershp[16 + i] = 0xff;
+                        if (s[16 + i] != (u32)glass) continue;
+                        s[16 + i] = 0xff;                                   // frame: glass transparent
+                        u32 sy = (u32)(mf_y + y), sx = (u32)(mf_x + x);
+                        if (sy >= 480 || sx >= 640) continue;
+                        u8 *d = dashshp + 16 + sy * 640 + sx;
+                        if (*d == 0xff) continue;
+                        covershp[16 + i] = *d;
+                        *d = 0xff;                                          // dash: glass transparent
+                        ncover_px++;
+                    }
+                mir_ok = 1;
+                LOG("  mirror: glass index %d, glass top-left (%d,%d), view at (%d,%d), dash pixels under glass %d",
+                    glass, gx0 + mf_x, gy0 + mf_y, mir_x, mir_y, ncover_px);
+            }
+        }
+    }
+    if (!mir_ok) LOG("  mirror: none (3dfx mirror box kept)");
+}
+
+// McLaren F1 left mirror: the left part of the same view, in the mir1 glass at the left edge
+static void mir1_prep(void)
+{
+    mir1_ok = 0;
+    if (!mir_ok) return;
+    u8 *s = mir1shp;
+    if (!s || s[0] != 0x7b) return;
+    int w = (int)sh_w(s), h = (int)sh_h(s);
+    if (w > 256 || h > 256) return;
+    wheel_pos(s);
+    nlglass = 0;
+    for (int r = 0; r < MIR_H; r++)
+        for (int c = 0; c < MIR_W; c++) {
+            int i = r * MIR_W + c;
+            lmask[i] = 0;
+            int x = c - mt_sx, y = mir_y + r - mt_sy;
+            if (x < 0 || x >= w || y < 0 || y >= h) continue;
+            if (s[16 + y * w + x] != (u32)glass) continue;
+            lmask[i] = 1;
+            nlglass++;
+        }
+    u8 *p = s + 16;
+    for (u32 n = (u32)w * (u32)h; n; n--, p++) if (*p == (u8)glass) *p = 0xff;
+    mir1_ok = 1;
+    LOG("  left mirror mir1 at (%d,%d): glass pixels %d", mt_sx, mt_sy, nlglass);
+}
+
+static void mirror_tiles(void)
+{
+    if (!mir_ok) return;
+    if (tex_free() >= 0x40000) {
+        mirf_first = ntiles;
+        small_tile(mirshp);
+        nmirf = ntiles - mirf_first;
+        if (ncover_px) {
+            cover_first = ntiles;
+            small_tile(covershp);
+            ncover = ntiles - cover_first;
+        }
+        LOG("  mirror: frame tiles=%d cover tiles=%d", nmirf, ncover);
+        if (nmirf == 1) return;
+    }
+    mir_ok = 0;                                 // no frame: leave the 3dfx box alone
+    LOG("  mirror: none (3dfx mirror box kept)");
+}
+
+static void mir1_tiles(void)
+{
+    if (!mir1_ok) return;
+    if (mir_ok && tex_free() >= 0x40000) {
+        mir1_first = ntiles;
+        small_tile(mir1shp);
+        nmir1 = ntiles - mir1_first;
+        if (nmir1 == 1) return;
+    }
+    mir1_ok = 0;
+    nmir1 = 0;
+}
+
+static void mirror_restore(void)
+{
+    thrash_lfbread(mir_x, mir_y, MIR_W, MIR_H, mbuf);
+    mirror_pad_fill();
+    if (mir1_ok) {
+        thrash_lfbread(0, mir_y, MIR_W, MIR_H, lbuf);
+        for (int i = 0; i < MIR_W * MIR_H; i++) if (lmask[i]) lbuf[i] = mbuf[i];
+        thrash_lfbwrite(0, mir_y, MIR_W, MIR_H, lbuf);
+    }
+    for (int i = 0; i < MIR_W * MIR_H; i++) if (!mmask[i]) mbuf[i] = sbuf[i];
+    thrash_lfbwrite(mir_x, mir_y, MIR_W, MIR_H, mbuf);
+}
+
+// ---- build (first cockpit frame after race setup) ----
+static void dash_build(void)
+{
+    mt_ts = 256;
+    ncaps = ngear = dig_ok = white_ok = mir_ok = nmirf = ncover = nhd = nmir1 = mir1_ok = 0;
+    state = 3;
+    ntiles = 0;
+    wheel_tiles_ok = wheel_all = 0;
+    u8 *d = dashshp;
+    LOG("build: dash type=%02x w=%d h=%d", d[0], sh_w(d), sh_h(d));
+    reason = 1;
+    if (d[0] != 0x7b || sh_w(d) != 640 || sh_h(d) != 480) goto fail;
+    if (cartype == RECOL_CAR) recolour(palshp);         // car 5: dash palette to the car's paint
+    mirror_prep();                                       // punches glass out of the dash before tiling
+    mir1_prep();
+    mt_sx = mt_sy = 0;
+    ndash_need = count_tiles(dashshp);
+    reason = 3;
+    if (!ndash_need) goto fail;
+    {
+        u32 fr = tex_free(), need = (u32)ndash_need * TILE_BYTES;
+        LOG("  dash: free=%08x need=%08x", fr, need);
+        reason = 4;
+        if (need > fr) goto fail;
+    }
+    conv_begin();
+    mt_sx = mt_sy = 0;
+    mt_skip = 1;
+    make_tiles(dashshp);
+    ndash = ntiles;
+    needles_setup();
+    caps_setup();
+    gear_setup();
+    digital_setup();
+    mirror_tiles();
+    mir1_tiles();
+    hd_tiles();
+    mt_ts = 256;
+    // ---- wheel: every frame the same size; tiles never skipped ----
+    if (wheel_ok && wheel_shp[10][0] == 0x7b) {
+        const u8 *c = wheel_shp[10];                     // 00cc
+        wheel_cnt = (int)(((sh_w(c) + 255) >> 8) * ((sh_h(c) + 255) >> 8));
+        int total = wheel_cnt * NWHEEL;
+        if (!((u32)(ntiles + total) > (u32)MAXTILES)) {
+            u32 fr = tex_free(), need_all = (u32)total * TILE_BYTES, need_one = (u32)wheel_cnt * TILE_BYTES;
+            LOG("  wheel: free=%08x need all=%08x need one=%08x", fr, need_all, need_one);
+            if (need_all <= fr) {
+                wheel_first = ntiles;
+                int i;
+                for (i = 0; i < NWHEEL; i++) {
+                    const u8 *s = wheel_shp[i];
+                    if (*(const unsigned short *)(s + 4) != *(const unsigned short *)(c + 4) ||
+                        *(const unsigned short *)(s + 6) != *(const unsigned short *)(c + 6) || s[0] != 0x7b) break;
+                    wheel_pos(s);
+                    mt_skip = 0;
+                    make_tiles(s);
+                }
+                if (i == NWHEEL) {
+                    wheel_tiles_ok = 1;
+                    wheel_all = 1;
+                    nwheel_tiles = wheel_cnt * NWHEEL;
+                    LOG("  wheel: %d tiles per frame, %d tiles total", wheel_cnt, nwheel_tiles);
+                } else LOG("  wheel: frame %d has a different size/type, wheel disabled", i);
+            } else if (need_one <= fr) {
+                // centred frame only: built once, used for every angle (frame 10 lands on it)
+                int first = ntiles;
+                wheel_pos(c);
+                mt_skip = 0;
+                make_tiles(c);
+                wheel_first = first - wheel_cnt * 10;
+                wheel_tiles_ok = 1;
+                nwheel_tiles = wheel_cnt;
+                LOG("  wheel: memory for centred frame only");
+            }
+        }
+    }
+    conv_end();
+    state = 2;
+    LOG("  ready: dash tiles=%d total tiles=%d", ndash, ntiles);
+    return;
+fail:
+    state = 3;
+    LOG("  FAILED reason=%d (1 bad shape, 3 no tiles, 4 texture memory)", reason);
+}
+
+// ---- race setup ----
+#ifdef ULT_DEBUG
+static int g_testcrash;          // ultnfs2se_testcrash.txt present: crash on the first cockpit frame
+#endif
+
+#ifdef ULT_DEBUG
+// cockpit state for crash reports
+void ult_dash_report(char *buf, int n)
+{
+    (void)n;
+    wsprintfA(buf, "state %d, car type %lu, tiles %d (dash %d, wheel %d), dash file %08lx, hd file %08lx, mirror %d, needles %d",
+              state, (unsigned long)cartype, ntiles, ndash, nwheel_tiles, (unsigned long)archive, (unsigned long)hd_arch, mir_ok, needles_ok);
+}
+#endif
+
+static void dash_setup(void);
+extern "C" void ult_dash_setup(void)
+{
+    ULT_WHERE("dash setup");
+#ifdef ULT_DEBUG
+    g_testcrash = GetFileAttributesA("ultnfs2se_testcrash.txt") != (DWORD)-1;
+#endif
+    dash_setup();
+    ULT_WHERE(0);
+}
+
+static void dash_setup(void)
+{
+    state = 0; wheel_ok = 0; last_hook = -1; drawn = 0; last_frame = -1; needles_ok = 0;
+    LOG("setup: split=%d slot=%d", GAME_U32(G_SPLIT), GAME_U32(G_SLOT));
+    if (GAME_U32(G_SPLIT) == 1) return;
+    u32 t = GAME_U32(G_CARTAB + GAME_U32(G_SLOT) * 64);
+    LOG("  car type=%d", t);
+    cartype = t;
+    if (t >= 12) return;
+    game_sprintf(pathbuf, (const char *)G_STR_FMT, GAME_U32(G_PATHPFX), t);
+    LOG("  path=%s", pathbuf);
+    u32 a = game_loadfile(pathbuf);
+    LOG("  load -> %08x", a);
+    if (!a) return;
+    archive = a;
+    dashshp = game_findshape(archive, (const char *)G_STR_DASH);
+    palshp = game_findshape(archive, (const char *)G_STR_PAL);
+    LOG("  dash=%08x !pal=%08x", (u32)dashshp, (u32)palshp);
+    if (!dashshp || !palshp) return;
+    // wheel frames, in the software version's order: 04cw 12cw 18cw 27cw 38cw 04cc 12cc 18cc 27cc 38cc 00cc
+    wheel_ok = 1;
+    for (int i = 0; i < NWHEEL; i++) {
+        wheel_shp[i] = game_findshape(archive, wheel_names[i]);
+        if (!wheel_shp[i]) wheel_ok = 0;
+    }
+    LOG("  wheel frames found=%d", wheel_ok);
+    cap_shp[0] = game_findshape(archive, (const char *)G_STR_BIT1);
+    cap_shp[1] = game_findshape(archive, (const char *)G_STR_BIT2);
+    mir_ok = 0;
+    mir_fresh = 0;
+    // Lotus GT1: separate HD file with the body panels ext0 / ext1
+    hd_ext[0] = hd_ext[1] = 0;
+    hd_pal = 0;
+    hd_arch = 0;
+    if (cartype == HD_CAR) {
+        game_sprintf(pathbuf, (const char *)G_STR_HDFMT, GAME_U32(G_PATHPFX), cartype);
+        hd_arch = game_loadfile(pathbuf);
+        if (hd_arch) {
+            hd_ext[0] = game_findshape(hd_arch, str_ext0);
+            hd_ext[1] = game_findshape(hd_arch, str_ext1);
+            hd_pal = game_findshape(hd_arch, str_hdpal);
+        }
+        LOG("  hd file %s -> %08x, ext0=%08x ext1=%08x palette=%08x", pathbuf, hd_arch,
+            (u32)hd_ext[0], (u32)hd_ext[1], (u32)hd_pal);
+    }
+    mirshp = game_findshape(archive, str_mirr);
+    mir1shp = 0;
+    if (cartype == MIR1_CAR) mir1shp = game_findshape(archive, str_mir1);
+    // gear readout shapes: r n 1 2 3 4 5 6
+    gear_found = 0;
+    if (cartype == GEAR_CAR)
+        for (int i = 0; i < NGEAR; i++) {
+            gear_shp[i] = game_findshape(archive, gear_names[i]);
+            if (gear_shp[i]) gear_found++;
+        }
+    LOG("  gear shapes found=%d", gear_found);
+    // digital dash shapes: dig0..dig9, digN, digR, digC, tach
+    dig_found = 0;
+    if (cartype == DIG_CAR) {
+        for (int i = 0; i < NDIG; i++) {
+            dig_shp[i] = game_findshape(archive, dig_names[i]);
+            if (dig_shp[i]) dig_found++;
+        }
+        LOG("  digital shapes found=%d", dig_found);
+    }
+    state = 1;
+}
+
+// ---- race end: free the dash files ----
+// The 3dfx game still calls the cockpit's race-end unload, but its body was emptied. Without this,
+// every race leaked the dash file (about 1.1 to 1.4 MB) until a later race load ran out of memory.
+extern "C" void ult_dash_unload(void)
+{
+    ULT_WHERE("dash unload");
+    LOG("unload: dash %08x hd %08x", archive, hd_arch);
+    state = 0;                                  // nothing may use the files from here on
+    mir_ok = 0;
+    if (archive) { game_free(archive); archive = 0; }
+    if (hd_arch) { game_free(hd_arch); hd_arch = 0; }
+    dashshp = palshp = 0;
+    ULT_WHERE(0);
+}
+
+// ---- every frame, before the HUD ----
+static void dash_draw(void);
+extern "C" void ult_dash_draw(void)
+{
+    ULT_WHERE("dash draw");
+    dash_draw();
+    ULT_WHERE(0);
+}
+
+static void dash_draw(void)
+{
+    mir_now = mir_fresh;                        // set by mirror_pos earlier this frame
+    mir_fresh = 0;
+    int key = (int)((u32)GAME_U8(G_CAMMODE0) << 8 | (u32)state | GAME_U32(G_SPLIT) << 16);
+    if (key != last_hook) {
+        last_hook = key;
+        LOG("hook: state=%d cammode=%d split=%d", state, (u32)GAME_U8(G_CAMMODE0), GAME_U32(G_SPLIT));
+    }
+    if (state == 1) dash_build();
+    if (state != 2 || GAME_U32(G_SPLIT) == 1 || GAME_U8(G_CAMMODE0) != 0) return;
+    if (!drawn) {
+        drawn = 1;
+        LOG("draw: first cockpit frame, dash tiles=%d wheel tiles=%d", ndash, nwheel_tiles);
+#ifdef ULT_DEBUG
+        if (g_testcrash) { LOG("test crash (ultnfs2se_testcrash.txt)"); *(volatile int *)0 = 1; }
+#endif
+    }
+    thrash_clip(0, 0, 640, 480);
+    thrash_setstate(ST_DEPTH, 0);
+    if (mir_now) mirror_restore();              // the forward view back around the glass
+    draw_tiles(tiles, ndash);
+    if (!mir_now && ncover) draw_tiles(&tiles[cover_first], ncover);   // dash under the glass
+    if (nhd) draw_tiles(&tiles[hd_first], nhd);                         // Lotus GT1 body panels
+    u8 *car = (u8 *)GAME_U32(G_CAMCAR0);
+    if (needles_ok && car) draw_needles(car);
+    if (ncaps) draw_tiles(&tiles[caps_first], ncaps);
+    if (ngear == NGEAR && car) {
+        u32 g = car[CAR_GEAR];
+        if (g < NGEAR) draw_tiles(&tiles[gear_first + g], 1);
+    }
+    if (dig_ok && car) draw_digital(car);
+    if (mir_now && nmirf) {                     // mirror frames, only while the mirror is on
+        draw_tiles(&tiles[mirf_first], nmirf);
+        if (nmir1) draw_tiles(&tiles[mir1_first], nmir1);
+    }
+    if (wheel_tiles_ok && car) {
+        int f = wheel_frame(*(int *)(car + CAR_STEER)) - 2;
+        if (!wheel_all) f = 10;                 // only 00cc was built
+        if (f != last_frame) last_frame = f;
+        draw_tiles(&tiles[wheel_first + f * wheel_cnt], wheel_cnt);
+    }
+    thrash_setstate(ST_DEPTH, 2);
+}
+
+// ---- mirror hooks ----
+// the mirror-position stub (eax, edx, ebx = out x offset, y offset, unused)
+extern "C" void ult_mirror_pos(int *ox, int *oy, int *oz)
+{
+    *ox = 0; *oy = 0; *oz = 0;
+    if (!mirror_active()) return;
+    ULT_WHERE("mirror position");
+    *ox = mir_x - MIR_X0;
+    *oy = mir_y - MIR_Y0;
+    thrash_lfbread(mir_x, mir_y, MIR_W, MIR_H, sbuf);
+    mir_fresh = 1;
+    ULT_WHERE(0);
+}
+
+// the mirror view's clear rect: xy[0] = x, xy[1] = y (the size stays 150x70)
+extern "C" void ult_mirror_rect(int *xy)
+{
+    xy[0] = MIR_X0; xy[1] = MIR_Y0;
+    if (mirror_active()) { xy[0] = mir_x; xy[1] = mir_y; }
+}
+
+extern "C" int ult_mirror_active(void) { return mirror_active(); }
+
+// ---- hook entry stubs (register interfaces of the patched sites) ----
+volatile u32 g_fn_border = G_BORDER;
+volatile u32 g_fn_hud_layer2 = G_HUD_LAYER2;
+__asm__(
+    ".intel_syntax noprefix\n"
+    // race setup stub "ret" -> jmp here
+    ".globl _ult_dash_setup_entry\n"
+    "_ult_dash_setup_entry:\n"
+    "    pushad\n"
+    "    call _ult_dash_setup\n"
+    "    popad\n"
+    "    ret\n"
+    // race-end cockpit unload stub "ret" -> jmp here
+    ".globl _ult_dash_unload_entry\n"
+    "_ult_dash_unload_entry:\n"
+    "    pushad\n"
+    "    call _ult_dash_unload\n"
+    "    popad\n"
+    "    ret\n"
+    // frame layer 2 call -> call here; draw, then the original call
+    ".globl _ult_dash_hook_entry\n"
+    "_ult_dash_hook_entry:\n"
+    "    pushad\n"
+    "    call _ult_dash_draw\n"
+    "    popad\n"
+    "    jmp  dword ptr [_g_fn_hud_layer2]\n"
+    // mirror position (eax, edx, ebx = out pointers)
+    ".globl _ult_mirror_pos_entry\n"
+    "_ult_mirror_pos_entry:\n"
+    "    pushad\n"
+    "    push ebx\n"
+    "    push edx\n"
+    "    push eax\n"
+    "    call _ult_mirror_pos\n"
+    "    add  esp, 12\n"
+    "    popad\n"
+    "    ret\n"
+    // mirror clear rect constants -> call here
+    ".globl _ult_mirror_rect_entry\n"
+    "_ult_mirror_rect_entry:\n"
+    "    sub  esp, 8\n"
+    "    push esp\n"
+    "    call _ult_mirror_rect\n"
+    "    add  esp, 4\n"
+    "    pop  eax\n"
+    "    pop  edx\n"
+    "    mov  ebx, 150\n"
+    "    mov  ecx, 70\n"
+    "    ret\n"
+    // 3dfx mirror border call (esi = list) -> call here
+    ".globl _ult_border_entry\n"
+    "_ult_border_entry:\n"
+    "    pushad\n"
+    "    call _ult_mirror_active\n"
+    "    test eax, eax\n"
+    "    popad\n"
+    "    jz   1f\n"
+    "    mov  dword ptr [esi], 0\n"
+    "    mov  dword ptr [esi + 4], 0\n"
+    "    mov  eax, esi\n"
+    "    ret\n"
+    "1:  jmp  dword ptr [_g_fn_border]\n"
+    ".att_syntax\n");
