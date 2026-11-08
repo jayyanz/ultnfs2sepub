@@ -1,5 +1,6 @@
 // Pass-through: every Glide function the game looks up is exported here under the same
-// decorated name and forwarded unchanged to the real 3dfx glide2x.dll in the System folder.
+// decorated name and forwarded unchanged: on Windows 9x to the real 3dfx glide2x.dll in the
+// System folder, on Windows NT and later (Windows 11) to our wrapper nfs2glide.dll in the game folder.
 //
 // Loading rules:
 //  - the game loads and frees "glide2x.dll" several times, so on the first Glide call this DLL
@@ -59,9 +60,21 @@ static void load_real(void)
     if (g_exe_ok == 1 && ult_cockpit_apply()) ult_crash_hook_imports();
     else ult_log("cockpit disabled: unsupported exe; Glide passes through unchanged");
 
-    GetSystemDirectoryA(g_realpath, MAX_PATH - 16);
-    lstrcatA(g_realpath, "\\glide2x.dll");
-    HMODULE h = try_load(g_realpath);
+    HMODULE h = NULL;
+    // Windows NT family (Windows 11): our Glide wrapper, nfs2glide.dll in the game folder.
+    // Windows 9x: the System folder's 3dfx Glide, exactly as in Release 1. If the wrapper is
+    // missing, the System folder is tried as on Windows 9x.
+    if (!(GetVersion() & 0x80000000u)) {
+        lstrcpyA(g_realpath, self);
+        ult_dir_of(g_realpath);
+        lstrcatA(g_realpath, "nfs2glide.dll");
+        h = try_load(g_realpath);
+    }
+    if (!h) {
+        GetSystemDirectoryA(g_realpath, MAX_PATH - 16);
+        lstrcatA(g_realpath, "\\glide2x.dll");
+        h = try_load(g_realpath);
+    }
     if (!h) {
         // fallback: copy the System DLL into the game folder under another name
         lstrcpyA(copy, self);
@@ -99,9 +112,35 @@ static void after_query(u32 hwconfig, u32 ok) { ult_sysinfo_glide((const void *)
 #define CALL_REAL(name, bytes)  return fp_ ? fp_(PASS_##bytes) : 0;
 #endif
 
+#ifdef ULT_DEBUG
+// The game has a second Glide loader (0x4366e0, at start-up from 0x42e7a8): LoadLibrary("glide2x.dll")
+// by bare name, eight functions stored at 0x508700..0x50871c (grAlphaBlendFunction, grChromakeyMode,
+// grChromakeyValue, grFogColorValue, guFogGenerateExp, grFogTable, grFogMode, grTexClampMode), used for
+// per-track fog and render-list states. On Windows 98 their calls never
+// reach this DLL. Logged once, at the first grBufferClear (after start-up): which DLL each pointer is in. Reads only.
+static void log_second_loader(void)
+{
+    static const char *const nm[8] = { "grAlphaBlendFunction", "grChromakeyMode", "grChromakeyValue",
+        "grFogColorValue", "guFogGenerateExp", "grFogTable", "grFogMode", "grTexClampMode" };
+    if (g_exe_ok != 1) return;
+    for (int k = 0; k < 8; k++) {
+        u32 a = ((volatile u32 *)0x508700)[k];
+        MEMORY_BASIC_INFORMATION mi;
+        char path[MAX_PATH];
+        path[0] = 0;
+        if (a && VirtualQuery((void *)a, &mi, sizeof mi) && mi.State == MEM_COMMIT && mi.AllocationBase)
+            GetModuleFileNameA((HMODULE)mi.AllocationBase, path, sizeof path);
+        ult_log("second Glide loader: %s -> %08lx in %s", nm[k], (unsigned long)a, path[0] ? path : "(no module)");
+    }
+}
+#endif
+
 static FARPROC resolve(int i)
 {
     if (!g_state) load_real();
+#ifdef ULT_DEBUG
+    if (i == IDX_grBufferClear && !g_calls[i]) log_second_loader();
+#endif
     if (!g_calls[i]++) ult_log("first call %s", g_names[i]);
     if (i == IDX_grGlideShutdown) g_glide_shut = 1;
     return g_fn[i];

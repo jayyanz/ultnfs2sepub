@@ -114,10 +114,15 @@ static u8   mmask[MIR_W * MIR_H], lmask[MIR_W * MIR_H];
 static unsigned short pbuf[MAXPAD * MIR_H];
 static u8   pmask[MAXPAD * MIR_H];
 
-// ---- log: dashlog.txt in the game folder, as the assembly builds wrote it ----
+// ---- log: dashlog.txt (the assembly builds' format) in the logs folder in the game folder ----
 static void log_write(void)
 {
-    HANDLE h = CreateFileA("dashlog.txt", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    char path[MAX_PATH];   // g_logdir + "dashlog.txt", built by hand (no further imports for the tests' emulator)
+    static const char name[] = "dashlog.txt";
+    int i = 0, j = 0;
+    while (g_logdir[i] && i < MAX_PATH - (int)sizeof name) { path[i] = g_logdir[i]; i++; }
+    do path[i++] = name[j]; while (name[j++]);
+    HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return;
     SetFilePointer(h, 0, NULL, FILE_END);
     int n = lstrlenA(logbuf);
@@ -887,6 +892,78 @@ void ult_dash_report(char *buf, int n)
 }
 #endif
 
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+// ---- test verification (debug build): what each race was, and a summary at exit ----
+// So a playthrough can be checked from the log alone. Left out of test builds (ULT_TEST), whose
+// dashlog.txt is compared line for line with earlier builds that had no such lines.
+static const char *const s_tracks[] = { "Proving Grounds", "?", "Outback", "Pacific Spirit",
+    "Last Resort", "North Country", "Mediterraneo", "Mystic Peaks", "Monolithic Studios" };
+// car type = index of the model table at 0x4d22a4 (MCF1 FF50 F355 GT90 IDGO MACH JAGR LGT1 ESPR NAZC CALA ISDE)
+static const char *const s_cars[] = { "McLaren F1", "Ferrari F50", "Ferrari 355", "Ford GT90",
+    "Ford Indigo", "Ford Mustang Mach III", "Jaguar XJ220", "Lotus GT1", "Lotus Esprit V8",
+    "Italdesign Nazca C2", "Italdesign Cala", "Isdera Commendatore 112i" };
+static u32 s_races, s_track_seen, s_car_seen, s_mirrored_races, s_reverse_races, s_split_races, s_in_race;
+// Quitting from the in-race menu frees the race (dash unload) a few milliseconds before the game
+// exits; from the main menu, the last race ended long before.
+static DWORD s_unload_tick; static int s_unloaded;
+
+static void race_log(void)
+{
+    // Dash set-up is called at 0x461c86, after race set-up (0x461c59) has read the track
+    // number (written at 0x44555d), so it is current here.
+    u32 tr = GAME_U32(G_TRACK), split = GAME_U32(G_SPLIT) == 1, mir = GAME_U32(G_MIRRORED) != 0;
+    u32 rev = GAME_U32(G_REVERSE) != 0;
+    u32 car = GAME_U32(G_CARTAB + GAME_U32(G_SLOT) * 64);
+    s_races++; s_in_race = 1;
+    if (tr < 32) s_track_seen |= 1u << tr;
+    if (car < 32) s_car_seen |= 1u << car;
+    if (mir) s_mirrored_races++;
+    if (rev) s_reverse_races++;
+    if (split) s_split_races++;
+    LOG("race %d: track %d (%s)%s%s, car type %d (%s), %s", s_races, tr, tr < 9 ? s_tracks[tr] : "?",
+        rev ? ", reverse" : "", mir ? ", mirrored" : "", car, car < 12 ? s_cars[car] : "not a cockpit car",
+        split ? "split screen" : "one player");
+    // The race set-up words around the track number, raw, for identifying more of them by comparing
+    // runs (0x50fff8 reverse and 0x50fffc mirrored are confirmed).
+    LOG("  set-up words 50ffc4..50fffc: %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x",
+        GAME_U32(0x50ffc4u), GAME_U32(0x50ffc8u), GAME_U32(0x50ffccu), GAME_U32(0x50ffd0u),
+        GAME_U32(0x50ffd4u), GAME_U32(0x50ffd8u), GAME_U32(0x50ffdcu), GAME_U32(0x50ffe0u),
+        GAME_U32(0x50ffe4u), GAME_U32(0x50ffe8u), GAME_U32(0x50ffecu), GAME_U32(0x50fff0u),
+        GAME_U32(0x50fff4u), GAME_U32(0x50fff8u), GAME_U32(0x50fffcu));
+}
+
+static void names_of(u32 mask, const char *const *names, u32 count, char *out, int cap)
+{
+    // no new imports (build/win98_imports.txt): plain copying
+    int n = 0;
+    for (u32 i = 0; i < 32; i++) {
+        if (!(mask & (1u << i))) continue;
+        const char *nm = i < count ? names[i] : "?";
+        int len = 0;
+        while (nm[len]) len++;
+        if (n + len + 8 >= cap) { const char *e = ", ..."; while (*e) out[n++] = *e++; break; }
+        if (n) { out[n++] = ','; out[n++] = ' '; }
+        for (int k = 0; k < len; k++) out[n++] = nm[k];
+    }
+    if (!n) { const char *e = "none"; while (*e) out[n++] = *e++; }
+    out[n] = 0;
+}
+
+// Called by the game's ExitProcess hook (crash.cpp), debug build only.
+extern "C" void ult_dash_summary(const char *ended)
+{
+    char tracks[200], cars[300];
+    names_of(s_track_seen, s_tracks, 9, tracks, sizeof tracks);
+    names_of(s_car_seen, s_cars, 12, cars, sizeof cars);
+    ult_log("session summary: %lu race(s) (%lu reverse, %lu mirrored, %lu split screen); %s", (unsigned long)s_races,
+            (unsigned long)s_reverse_races, (unsigned long)s_mirrored_races, (unsigned long)s_split_races,
+            ended ? ended : (s_in_race || (s_unloaded && GetTickCount() - s_unload_tick < 2000))
+                    ? "quit during a race (in-race menu)" : "quit from the front end (main menu)");
+    ult_log("session summary: tracks: %s", tracks);
+    ult_log("session summary: cars: %s", cars);
+}
+#endif
+
 static void dash_setup(void);
 extern "C" void ult_dash_setup(void)
 {
@@ -902,6 +979,9 @@ static void dash_setup(void)
 {
     state = 0; wheel_ok = 0; last_hook = -1; drawn = 0; last_frame = -1; needles_ok = 0;
     LOG("setup: split=%d slot=%d", GAME_U32(G_SPLIT), GAME_U32(G_SLOT));
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+    race_log();
+#endif
     if (GAME_U32(G_SPLIT) == 1) return;
     u32 t = GAME_U32(G_CARTAB + GAME_U32(G_SLOT) * 64);
     LOG("  car type=%d", t);
@@ -973,6 +1053,10 @@ extern "C" void ult_dash_unload(void)
 {
     ULT_WHERE("dash unload");
     LOG("unload: dash %08x hd %08x", archive, hd_arch);
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+    s_in_race = 0;
+    s_unload_tick = GetTickCount(); s_unloaded = 1;
+#endif
     state = 0;                                  // nothing may use the files from here on
     mir_ok = 0;
     if (archive) { game_free(archive); archive = 0; }

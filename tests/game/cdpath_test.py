@@ -43,7 +43,7 @@ SCENARIOS = [
     # name, game folder, disc in, expected lines
     ('copied, no disc', COPIED, False, ALL_LOCAL),
     ('copied, disc in', COPIED, True, ALL_LOCAL),
-    # copied, but the copy did not create the folders that are empty on the disc (jayyanz's 86Box test)
+    # copied, but the copy did not create the folders that are empty on the disc (seen in an 86Box test)
     ('copied, no empty dirs', {k: v for k, v in COPIED.items() if v}, False, ALL_LOCAL),
     ('copied, no empty dirs, disc in', {k: v for k, v in COPIED.items() if v}, True, ALL_LOCAL),
     ('not copied, disc in', MINIMUM, True,

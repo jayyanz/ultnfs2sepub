@@ -1,6 +1,31 @@
 # Changelog
 
-## v1 (Release 1)
+## v2 (Release 2): released 8 Nov 2026
+
+Windows 11 support through our own Glide wrapper (`nfs2glide.dll`, Direct3D 11) and sound driver
+(`nfs2snd.dll`, SDL 3), in one package with Release 1's Windows 98 route. Full notes:
+[`docs/release-notes-v2.md`](docs/release-notes-v2.md).
+
+**Added**
+- Windows 11: the game runs through `nfs2glide.dll` (Glide 2 on Direct3D 11, from jayyanz's
+  `ultnbalive98`), cockpit view included; borderless full screen at the desktop's 4:3 size, drawn at
+  full resolution, vsync, at most 60 frames a second; the game's own per-track fog.
+- Windows 11: sound through `nfs2snd.dll` (SDL 3, from `ultnbalive98`) in place of EA's `EACSND.DLL`.
+- Windows 11: Alt+Enter for a window; End for a screenshot; `nfs2glide.ini` for a window and vsync.
+- One package for Windows 9x and Windows 11: our `glide2x.dll` picks the route by Windows version.
+- Debug build: all logs in a `logs` folder; the logs name the PC, the real Windows version and the
+  display adapters, each race (track, car, reverse, mirrored, split screen) and how the session ended.
+- README: installing on Windows 11 by hand from your own disc, and clearing the CD's read-only flag
+  so the game can save its settings and lap records.
+
+**Fixed (Windows 11 only, in memory)**
+- Start-up errors from memory and disk amounts too large for the game (capped at 1 GB).
+- Hangs at race loading and between races: the game's force-stop of its task threads.
+- Exit to Windows hanging: two exit waits limited to 1 s; the process ends directly once the game is done.
+- Display scaling above 100%: the process is made DPI aware before the game creates its window.
+- Thin outlines round the HUD readouts at high resolution.
+
+## v1 (Release 1): released 30 Oct 2026
 
 The cockpit view from the software version (`NFS2SEN.EXE`) in the 3dfx version (`NFS2SEA.EXE`),
 as a pass-through `glide2x.dll`, and the CD check removed. Full notes:

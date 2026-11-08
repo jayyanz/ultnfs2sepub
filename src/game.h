@@ -32,6 +32,13 @@
 #define G_IAT_EXITPROCESS       0x4c4458u
 #define G_IAT_OUTPUTDEBUGSTRING 0x4c4528u
 #define G_IAT_SETFILTER         0x4c4574u
+#define G_IAT_GLOBALMEMSTATUS   0x4c450cu   // GlobalMemoryStatus (Windows 11 compatibility, compat.cpp)
+#define G_IAT_DISKFREESPACE     0x4c44a8u   // GetDiskFreeSpaceA (Windows 11 compatibility, compat.cpp)
+#define G_IAT_WAITSINGLE        0x4c45acu   // WaitForSingleObject (Windows 11: exit wait at 0x42ee01, compat.cpp)
+#define G_IAT_POSTMESSAGE       0x4c43dcu   // PostMessageA (USER32; debug log of the DirectDraw messages, compat.cpp)
+#define G_IAT_TERMINATETHREAD   0x4c457cu   // TerminateThread (Windows NT: does nothing, compat.cpp)
+#define G_IAT_SLEEPEX           0x4c4578u   // SleepEx (Windows 11: C runtime window wait at 0x47f089, compat.cpp)
+#define G_IAT_LOADLIBRARY       0x4c4518u   // LoadLibraryA (Windows 11: EACSND.DLL -> nfs2snd.dll, compat.cpp)
 
 // ---- data ----
 #define G_CUR_TEX    0x4d2cc4u   // texture currently set (ST_TEXTURE)
@@ -43,6 +50,8 @@
 #define G_CARTAB     0x510040u   // [slot*64]: car type
 #define G_PAINT      0x51004cu   // [slot*64]: paint index
 #define G_PATHPFX    0x51126cu   // pointer: data path prefix ("...\GameData\DashHud\pc\")
+#define G_TRACK      0x50f580u   // track number for this race (set by 0x44555d before race set-up 0x447630)
+#define G_REVERSE    0x50fff8u   // 1 = reverse track
 #define G_MIRRORED   0x50fffcu   // mirrored track: swaps cw/cc wheel frames
 #define G_CAMCAR0    0x4d3a94u   // player 1's car object
 #define G_CAMMODE0   0x4d3a98u   // byte: 0 while player 1's camera is the cockpit (mode 0)

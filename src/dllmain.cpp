@@ -15,6 +15,7 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
                 (unsigned long)(v & 0xff), (unsigned long)((v >> 8) & 0xff),
                 (v & 0x80000000) ? "(9x)" : "(NT)", (unsigned long)GetCurrentProcessId());
         ult_check_exe();     // first load: before the game takes the screen
+        ult_compat_apply();  // first load is the game's Glide detection, before its memory and disk checks
     } else if (reason == DLL_PROCESS_DETACH) {
         ult_glide_report();
         ult_log("detach (%s)", reserved ? "process exit" : "FreeLibrary");

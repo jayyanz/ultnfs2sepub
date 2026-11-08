@@ -3,6 +3,8 @@ ADVAPI32.DLL RegOpenKeyExA
 ADVAPI32.DLL RegQueryValueExA
 KERNEL32.DLL CloseHandle
 KERNEL32.DLL CopyFileA
+KERNEL32.DLL CreateDirectoryA
+KERNEL32.DLL CreateDirectoryA (debug build only; confirmed on Windows 98 SE in 86Box)
 KERNEL32.DLL CreateFileA
 KERNEL32.DLL DisableThreadLibraryCalls
 KERNEL32.DLL FindClose
@@ -37,6 +39,10 @@ KERNEL32.DLL lstrcatA
 KERNEL32.DLL lstrcmpiA
 KERNEL32.DLL lstrcpyA
 KERNEL32.DLL lstrlenA
+USER32.DLL EnumDisplayDevicesA
+USER32.DLL EnumDisplayDevicesA (debug build only, Windows NT display lines; confirmed on Windows 98 SE in 86Box)
+USER32.DLL EnumDisplaySettingsA
+USER32.DLL EnumDisplaySettingsA (debug build only, Windows NT display lines; confirmed on Windows 98 SE in 86Box)
 USER32.DLL GetKeyState
 USER32.DLL MessageBoxA
 USER32.DLL wsprintfA

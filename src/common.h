@@ -13,7 +13,8 @@ typedef unsigned char u8;
 // Supported executable: NFS2SEA.EXE from the SE disc.
 #define ULT_EXE_SHA1 "b71687d01966171bcdd5d653a9beaaf028fc1e2d"
 #define ULT_LOG_NAME "ultnfs2se.log"
-#define ULT_VERSION  "v1 (Release 1, cockpit for the 3dfx)"
+extern char g_logdir[];   // "<game folder>\\logs\\" (debug build; empty until ult_log_init), util.cpp
+#define ULT_VERSION  "v2 (Release 2, Windows 11 support)"
 #define ULT_SEEN_NAME "ultnfs2se_exe.txt"   // unsupported-exe notice already shown for this hash
 
 // Logs (ultnfs2se.log, dashlog.txt) are written by the debug build only. The normal
@@ -34,6 +35,11 @@ void  ult_log(const char *fmt, ...);
 static inline void ult_log(const char *, ...) {}
 #endif
 void  ult_log_init(void);
+void  ult_compat_apply(void);   // Windows NT and later: memory and disk space fixes (compat.cpp)
+void  ult_exit_process(UINT code); // the game's ExitProcess; Windows NT: TerminateProcess (compat.cpp)
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+extern "C" void ult_dash_summary(const char *ended); // debug: races, tracks and cars this session (dash.cpp)
+#endif
 char *ult_dir_of(char *path);   // cuts the file name off a path, returns path
 
 // sha1.cpp

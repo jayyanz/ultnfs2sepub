@@ -1,9 +1,10 @@
-# ultnfs2se: cockpit view for Need for Speed II SE (3dfx)
+# ultnfs2se: cockpit view and Windows 11 support for Need for Speed II SE (3dfx)
 
 Need for Speed II Special Edition (1997) shipped with two versions of the game: a software-rendered
 one (`NFS2SEN.EXE`) with a full cockpit view, and a 3dfx Glide one (`NFS2SEA.EXE`) without it. This
 project brings the software version's cockpit to the 3dfx version: the dashboard, steering wheel,
 working needles, gear readout, digital dash and the rear-view mirror in the dash glass, for every car.
+It also runs the 3dfx version on Windows 11, with no 3dfx card, through its own Glide wrapper.
 
 The game is long out of sale and depends on car manufacturer licences, so a re-release is unlikely. This
 project is about preservation: keeping the best version of the game playable on the hardware it was made for.
@@ -12,6 +13,18 @@ project is about preservation: keeping the best version of the game playable on 
 game. No EA code, data or art is included in this project or its downloads.
 
 ## Requirements
+
+One package works on both platforms: our `glide2x.dll` checks which Windows it is running on.
+
+### Windows 11
+
+- Windows 11 (Windows 10 is untested), with a graphics card that supports Direct3D 11 (feature level
+  10.0 or later; any card from the last fifteen years or so). No 3dfx card or Glide driver needed.
+- Your own Need for Speed II SE disc (the SE edition), copied by hand (see Install on Windows 11).
+  Its `NFS2SEA.EXE` is the supported exe: 975,360 bytes, SHA-1
+  `b71687d01966171bcdd5d653a9beaaf028fc1e2d`.
+
+### Windows 95 and 98
 
 - Windows 95 or 98 (tested on Windows 98 SE).
 - Need for Speed II SE installed from the original disc, with the 3dfx version's exe:
@@ -29,16 +42,70 @@ game. No EA code, data or art is included in this project or its downloads.
 When a card does not have enough free texture memory, the game does not crash: the cockpit is built
 with less (the steering wheel fixed in its centre position, or no dash at all).
 
-## Install
+## Install on Windows 11
+
+EA's 1997 installer is not used on Windows 11: you copy the game from your own disc by hand. Nothing
+else is needed (no registry entries, no disc in the drive afterwards).
+
+1. Make a game folder, for example `C:\Games\Need for Speed II SE`. Avoid `C:\Program Files`: Windows
+   protects it and quietly redirects a 1997 program's saves (and our debug logs) somewhere else.
+2. From the root of your Need for Speed II SE disc, copy these into the game folder:
+   - the `FEDATA` and `GAMEDATA` folders (about 550 MB);
+   - the files `NFS2SEA.EXE`, `EACSND.DLL` and `DSETUP.DLL`;
+   - the file `INSTALL.NFS`, then rename the copy in the game folder to `INSTALL.WIN`.
+3. Clear the read-only flag the files kept from the CD, or the game cannot save its settings and lap
+   records (see Settings and records not saving, below). In a Command Prompt, with your own folder:
+
+       attrib -r "C:\Games\Need for Speed II SE\*" /s /d
+
+4. Download `ultnfs2se-v2.zip` from the release and copy everything in it into the game folder:
+   `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `SDL3.dll`, `SDL3-LICENSE.txt` and `nfs2glide.ini`.
+   Leave EA's `EACSND.DLL` where it is.
+5. Start `NFS2SEA.EXE` (make a shortcut to it if you like). In a race, press **C** to change the
+   camera view: the cockpit view is now one of the views.
+
+A game folder already installed on Windows 95 or 98 can also be copied to the Windows 11 PC instead of
+steps 1 to 3 (copy the disc's `FEDATA` and `GAMEDATA` into it too, as in Playing without the disc).
+
+The game opens borderless full screen at the 4:3 size of your desktop (1440x1080 on a 1920x1080
+screen), with vsync. To play in a window instead, set `Windowed=1` in `nfs2glide.ini` (its size is
+`Width` and `Height`), or press Alt+Enter at any time; `VSync=0` turns vsync off. **End** saves a
+screenshot as a PNG in a `screenshots` folder in the game folder. The game runs at most 60 frames a second either way,
+as on a 3dfx card.
+
+Windows Defender: the files are not signed. Microsoft Defender found nothing in the release files
+when tested; if Windows warns about them, check the SHA-1s against the release notes.
+
+## Settings and records not saving (manual installs)
+
+If you copied the game files off the disc yourself (the Windows 11 install, or the disc's `FEDATA`
+and `GAMEDATA` folders for playing without the disc), Windows keeps them read-only, as they were on
+the CD. The game then cannot save its settings or lap records: they are back to the defaults each time
+you start it. A normal install with EA's installer is not affected.
+
+To fix it, clear the read-only flag on the game folder once. Open a Command Prompt and run (with
+your own game folder):
+
+    attrib -r "C:\Games\Need for Speed II SE\*" /s /d
+
+Or in File Explorer: right-click the game folder, Properties, clear **Read-only**, OK, and apply the
+change to all subfolders and files.
+
+## Install on Windows 95 and 98
 
 1. Install the game from the disc as normal, choosing the 3dfx version.
-2. Download `ultnfs2se-v1.zip` from the release and take `glide2x.dll` out of it.
-3. Copy it into the game folder (the folder with `NFS2SEA.EXE`, by default
-   `C:\Program Files\Electronic Arts\Need For Speed II SE`).
-4. Start the 3dfx version of the game (`NFS2SEA.EXE`). In a race, press **C** to change the camera view: the cockpit view is now one of the views.
+2. Download `ultnfs2se-v2.zip` from the release and copy `glide2x.dll` into the game folder (the
+   folder with `NFS2SEA.EXE`, by default `C:\Program Files\Electronic Arts\Need For Speed II SE`).
+   The other files can go in too: they are only used on Windows 11, so the same folder then also
+   works there.
+3. Start the 3dfx version of the game (`NFS2SEA.EXE`). In a race, press **C** to change the camera view: the cockpit view is now one of the views.
 
-Our `glide2x.dll` passes every Glide call through to your card's own Glide driver in the Windows
-System folder and adds the cockpit (and the no-disc changes below) in memory. The game's files, including the exe, are never changed.
+On Windows 95 and 98 our `glide2x.dll` passes every Glide call through to your card's own Glide
+driver in the Windows System folder and adds the cockpit (and the no-disc changes below) in memory,
+exactly as Release 1. On Windows 11 it sends the calls to `nfs2glide.dll` instead, uses `nfs2snd.dll`
+for sound in place of EA's `EACSND.DLL` (which locks up on Windows 11), and fixes, in memory, the
+places where the 1997 game misreads a modern PC. The game's files, including the exe, are never
+changed.
 
 **Voodoo 2 and later owners:** the SE installer only recognises the Voodoo Graphics and Voodoo Rush.
 With a later card it still installs `NFS2SEA.EXE`, but the Start menu only gets a shortcut for the
@@ -65,22 +132,26 @@ before.
 
 ## Uninstall
 
-Delete `glide2x.dll` from the game folder (and `ultnfs2se_exe.txt` and `nfs2g3dx.dll`, if present).
+Delete our files from the game folder: `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `SDL3.dll`,
+`SDL3-LICENSE.txt`, `nfs2glide.ini`, and `ultnfs2se_exe.txt`, `nfs2g3dx.dll` and the `logs` and
+`screenshots` folders if present. (On Windows 11, deleting the whole game folder removes the game.)
 The game is back to original. If you backed up a `glide2x.dll` before installing, put it back.
 
 ## Normal and debug builds
 
-Each release has two DLLs:
+Each release has two builds, each a zip of the same files:
 
-- **Normal** (`glide2x.dll` in `ultnfs2se-v1.zip`): for playing. Writes no logs. The only files it
-  can write are `ultnfs2se_exe.txt` (see Unsupported exe, below) and, if Windows will not load the
-  Glide driver from the System folder directly, `nfs2g3dx.dll`, a copy of that driver it then loads
-  from the game folder instead.
-- **Debug** (`glide2x.dll` in `ultnfs2se-v1-debug.zip`): for testing and bug reports. Writes
-  `ultnfs2se.log` and `dashlog.txt` in the game folder, writes `ultnfs2se_crash.txt` if the game
-  crashes or ends itself unexpectedly, and skips the intro movie.
+- **Normal** (`ultnfs2se-v2.zip`): for playing. Writes no logs. The only files it
+  can write are `ultnfs2se_exe.txt` (see Unsupported exe, below), screenshots when you press End (on
+  Windows 11), and, on Windows 9x if Windows will not load the Glide driver from the System folder
+  directly, `nfs2g3dx.dll`, a copy of that driver it then loads from the game folder instead.
+- **Debug** (`ultnfs2se-v2-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
+  folder in the game folder: `ultnfs2se.log` and `dashlog.txt`, `ultnfs2se_crash.txt` if the game
+  crashes or ends itself unexpectedly, and on Windows 11 `nfs2glide.log` and `nfs2snd.log`. Skips the
+  intro movie. Delete the `logs` folder any time. The logs record your PC's set-up, including the
+  computer's name and the game folder's path: look them over before posting them anywhere.
 
-Use one or the other: both are called `glide2x.dll`, so copy only one into the game folder.
+Use one or the other: the files have the same names, so copy only one build into the game folder.
 
 ## Unsupported exe
 
@@ -91,10 +162,13 @@ game runs as normal. The message is not shown again for that exe (it is recorded
 ## Known limitations
 
 - **Another Glide wrapper in the game folder:** our DLL is itself a `glide2x.dll` in the game
-  folder, so it cannot be used together with a third-party Glide wrapper placed there. It is meant for
-  real 3dfx hardware with 3dfx's own drivers.
+  folder, so it cannot be used together with a third-party Glide wrapper placed there. On Windows 95
+  and 98 it is meant for real 3dfx hardware with 3dfx's own drivers; on Windows 11 it brings its own
+  wrapper.
 - **Split screen:** the cockpit is not available in two-player split screen.
-- **Night driving** is not part of this release.
+- **Night driving** is not part of this release (Release 3).
+- **Windows 11, not yet:** Wine, Proton and Steam Deck, SDL controller support (Xbox
+  triggers), a settings menu. Network play on Windows 11 is untested.
 - **Ferrari 355 speedometer in mph:** the dash keeps its km/h dial art with imperial units, as in the
   software version (the HUD speed reads mph correctly). The game never loads the disc's mph dash file.
 - **Ford Indigo:** its dash has no mirror of its own, so the cockpit view keeps the game's usual 3dfx
@@ -110,11 +184,16 @@ The cockpit follows the software version's art and behaviour. Deliberate differe
 
 ## Building from source
 
-The DLL is built from C++ with a pinned MinGW-w64 toolchain on Ubuntu 24.04; see
-[`build/BUILDING.md`](build/BUILDING.md). The build is reproducible: the same source and toolchain
+The DLLs are built from C++ (`glide2x.dll`) and C (`nfs2glide.dll`, `nfs2snd.dll`) with a pinned
+MinGW-w64 toolchain on Ubuntu 24.04; see `build/BUILDING.md` in the
+[source repository](https://github.com/jayyanz/ultnfs2sepub/blob/main/build/BUILDING.md). The build is reproducible: the same source and toolchain
 give the same SHA-1 as the release files.
 
 ## How this was made
+
+The Windows 11 wrapper and sound driver started from jayyanz's `ultnbalive98` project (CC0). The
+fix for the game's thread handling on Windows 11 follows the approach of NFSIISE by Błażej Szczygieł
+(github.com/zaps166/NFSIISE, MIT), reached independently and read for reference; no code was copied.
 
 AI coded (Claude, by Anthropic), human directed (jayyanz), AI and human tested. The cockpit was first
 developed as assembly patches to a copy of the exe and checked in a CPU emulator, then ported to C++.
@@ -130,3 +209,6 @@ If you enjoy this, a small thanks to Claude and jayyanz is appreciated (not requ
 ## Licence
 
 CC0 1.0 Universal (public domain dedication). See [`LICENSE`](LICENSE).
+
+`SDL3.dll` is SDL 3.2.26, SDL's own 32-bit release build (libsdl.org), unchanged, under the zlib
+licence, included as `SDL3-LICENSE.txt`.

@@ -1,4 +1,4 @@
-// Crash reports (debug build): ultnfs2se_crash.txt in the game folder.
+// Crash reports (debug build): ultnfs2se_crash.txt in the logs folder in the game folder.
 //
 // Two kinds of failure are reported:
 //  1. An exception (for example an invalid memory access): our unhandled-exception filter writes the
@@ -84,8 +84,23 @@ static void report_head(const char *kind)
     DWORD v = GetVersion();
     g_rep_len = 0;
     out("==== %s, %04d-%02d-%02d %02d:%02d:%02d ====\r\n", kind, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-    out("build: %s; Windows %lu.%lu %s; exe %s\r\n", ULT_VERSION, (unsigned long)(v & 0xff), (unsigned long)((v >> 8) & 0xff),
-        (v & 0x80000000) ? "9x" : "NT", g_exe_ok == 1 ? "NFS2SEA.EXE (supported)" : "not the supported exe");
+    if (v & 0x80000000)
+        out("build: %s; Windows %lu.%lu 9x; exe %s\r\n", ULT_VERSION, (unsigned long)(v & 0xff), (unsigned long)((v >> 8) & 0xff),
+            g_exe_ok == 1 ? "NFS2SEA.EXE (supported)" : "not the supported exe");
+    else {
+        // Windows NT tells a program with no manifest (the game) version 6.2 whatever it is. The real
+        // version is in the shared user data page every NT process has at 0x7ffe0000 (major at +0x26c,
+        // minor at +0x270, build at +0x260, filled from Windows 10 on; 0 before). No import needed.
+        u32 maj = *(volatile u32 *)0x7ffe026cu, mnr = *(volatile u32 *)0x7ffe0270u, bld = *(volatile u32 *)0x7ffe0260u;
+        if (maj >= 10 && bld)
+            out("build: %s; Windows %s (NT %lu.%lu build %lu; the game is told %lu.%lu); exe %s\r\n", ULT_VERSION,
+                bld >= 22000 ? "11" : "10", (unsigned long)maj, (unsigned long)mnr, (unsigned long)bld,
+                (unsigned long)(v & 0xff), (unsigned long)((v >> 8) & 0xff),
+                g_exe_ok == 1 ? "NFS2SEA.EXE (supported)" : "not the supported exe");
+        else
+            out("build: %s; Windows %lu.%lu NT; exe %s\r\n", ULT_VERSION, (unsigned long)(v & 0xff), (unsigned long)((v >> 8) & 0xff),
+                g_exe_ok == 1 ? "NFS2SEA.EXE (supported)" : "not the supported exe");
+    }
     char m[96];
     where_is((u32)g_self, m, sizeof m);
     out("our DLL at %08lx; in our code: %s\r\n", (unsigned long)(u32)g_self, g_where ? (const char *)g_where : "no (game or driver code)");
@@ -116,8 +131,8 @@ static void report_tail(void)
     }
     out("\r\n");
     char path[MAX_PATH];
-    GetModuleFileNameA(g_self, path, MAX_PATH - 32);
-    ult_dir_of(path);
+    if (g_logdir[0]) lstrcpyA(path, g_logdir);
+    else { GetModuleFileNameA(g_self, path, MAX_PATH - 32); ult_dir_of(path); }
     lstrcatA(path, "ultnfs2se_crash.txt");
     HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h != INVALID_HANDLE_VALUE) {
@@ -204,7 +219,13 @@ static VOID WINAPI hook_exit(UINT code)
         report_tail();
         ult_log("game exit without Glide shutdown: code %lu from %08lx; crash report written", (unsigned long)code, (unsigned long)caller);
     } else ult_log("game exit: code %lu", (unsigned long)code);
-    g_real_exit(code);
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+    // what this session raced, and how it ended (for testing)
+    ult_dash_summary(g_reported ? "ended by a crash (report in ultnfs2se_crash.txt)"
+                     : (!g_glide_shut ? "ended by the game itself without a Glide shutdown (report written)" : 0));
+#endif
+    (void)g_real_exit;
+    ult_exit_process(code);        // Windows NT: ends the process directly (compat.cpp)
 }
 
 static VOID WINAPI hook_ods(LPCSTR s)

@@ -116,7 +116,27 @@ static void log_display(void)
             log_file_version(files[k][1], path);
         }
     }
-    if (!found) ult_log("display adapter: not found in the registry");
+    if (!found && !(GetVersion() & 0x80000000u)) {
+        // Windows NT and later: the adapters Windows reports, with the current mode of each desktop
+        DISPLAY_DEVICEA dd;
+        for (DWORD i = 0; i < 8; i++) {
+            ult_memset(&dd, 0, sizeof dd);
+            dd.cb = sizeof dd;
+            if (!EnumDisplayDevicesA(NULL, i, &dd, 0)) break;
+            if (!(dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) continue;
+            DEVMODEA dm;
+            ult_memset(&dm, 0, sizeof dm);
+            dm.dmSize = sizeof dm;
+            found++;
+            if (EnumDisplaySettingsA(dd.DeviceName, ENUM_CURRENT_SETTINGS, &dm))
+                ult_log("display adapter: %s%s, %lux%lu at %lu Hz", dd.DeviceString,
+                        (dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? " (primary)" : "",
+                        (unsigned long)dm.dmPelsWidth, (unsigned long)dm.dmPelsHeight, (unsigned long)dm.dmDisplayFrequency);
+            else
+                ult_log("display adapter: %s%s", dd.DeviceString, (dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? " (primary)" : "");
+        }
+    }
+    if (!found) ult_log("display adapter: not found");
     // the 3dfx Glide driver this DLL passes through to, and fxmemmap.vxd (Voodoo Graphics and Rush)
     lstrcpyA(path, sys); lstrcatA(path, "\\glide2x.dll");
     log_file_version("3dfx Glide driver", path);
@@ -224,17 +244,42 @@ void ult_sysinfo_session(void)
     GetModuleFileNameA(g_self, path, MAX_PATH);
     ult_sha1_file(path, hex, &size);
     ult_log("this DLL: %s, %lu bytes, SHA-1 %s, %s (debug build)", path, (unsigned long)size, hex, ULT_VERSION);
+    // which PC: the computer name, from the registry on every Windows
+    char pc[64];
+    if (reg_str(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Control\\ComputerName\\ComputerName", "ComputerName", pc, sizeof pc))
+        ult_log("pc: %s", pc);
     OSVERSIONINFOA os;
     ult_memset(&os, 0, sizeof os);
     os.dwOSVersionInfoSize = sizeof os;
     if (GetVersionExA(&os))
         ult_log("windows: %lu.%lu build %lu%s%s", (unsigned long)os.dwMajorVersion, (unsigned long)os.dwMinorVersion,
                 (unsigned long)(os.dwBuildNumber & 0xffff), os.szCSDVersion[0] ? ", " : "", os.szCSDVersion);
+    if (!(GetVersion() & 0x80000000u)) {
+        // Windows NT and later report 6.2 to a program without a manifest; the registry has the real one
+        static const char cv[] = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+        char build[16], disp[24], prod[64];
+        DWORD ubr = 0, n = sizeof ubr, ty;
+        HKEY k;
+        build[0] = disp[0] = prod[0] = 0;
+        reg_str(HKEY_LOCAL_MACHINE, cv, "CurrentBuild", build, sizeof build);
+        reg_str(HKEY_LOCAL_MACHINE, cv, "DisplayVersion", disp, sizeof disp);
+        reg_str(HKEY_LOCAL_MACHINE, cv, "ProductName", prod, sizeof prod);
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, cv, 0, KEY_READ, &k) == ERROR_SUCCESS) {
+            if (RegQueryValueExA(k, "UBR", NULL, &ty, (BYTE *)&ubr, &n) != ERROR_SUCCESS || ty != REG_DWORD) ubr = 0;
+            RegCloseKey(k);
+        }
+        u32 b = 0;
+        for (const char *q = build; *q >= '0' && *q <= '9'; q++) b = b * 10 + (u32)(*q - '0');
+        // the registry's ProductName still says "Windows 10" on Windows 11: build 22000 and later is 11
+        ult_log("windows (actual): %s, build %s.%lu%s%s (%s)", b >= 22000 ? "Windows 11" : b >= 10240 ? "Windows 10" : "Windows NT",
+                build[0] ? build : "?", (unsigned long)ubr, disp[0] ? ", " : "", disp, prod[0] ? prod : "?");
+    }
     log_cpu();
     MEMORYSTATUS ms;
     ms.dwLength = sizeof ms;
     GlobalMemoryStatus(&ms);
-    ult_log("memory: %lu MB", (unsigned long)((ms.dwTotalPhys + 512 * 1024) >> 20));
+    ult_log("memory: %lu MB%s", (unsigned long)((ms.dwTotalPhys + 512 * 1024) >> 20),
+            (GetVersion() & 0x80000000u) ? "" : " (as a 32-bit program sees it; the PC may have more)");
 }
 
 // Graphics and sound devices: on the game's first Glide call (outside DllMain, where loading

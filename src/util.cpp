@@ -1,7 +1,8 @@
-// Small helpers and the log file (in the DLL's folder, i.e. the game folder).
+// Small helpers and the log file (in the logs folder in the DLL's folder, i.e. the game folder).
 #include "common.h"
 #include <stdarg.h>
 
+char g_logdir[MAX_PATH];   // stays empty in the normal build (no logs)
 #ifdef ULT_LOGGING
 static char g_logpath[MAX_PATH];
 #endif
@@ -37,8 +38,16 @@ char *ult_dir_of(char *path)
 #ifdef ULT_LOGGING
 void ult_log_init(void)
 {
-    if (!GetModuleFileNameA(g_self, g_logpath, MAX_PATH - 32)) { g_logpath[0] = 0; return; }
-    ult_dir_of(g_logpath);
+    // every log goes in a logs folder in the game folder. CreateDirectoryA is imported normally:
+    // looking it up by name at run time made Windows Defender flag the debug build as
+    // Trojan:Win32/Emotetcrypt!pz (a false positive).
+    BOOL (WINAPI *cd)(LPCSTR, LPSECURITY_ATTRIBUTES) = CreateDirectoryA;
+    if (!GetModuleFileNameA(g_self, g_logdir, MAX_PATH - 48)) { g_logdir[0] = 0; g_logpath[0] = 0; return; }
+    ult_dir_of(g_logdir);
+    lstrcatA(g_logdir, "logs");
+    if (cd) cd(g_logdir, NULL);
+    lstrcatA(g_logdir, "\\");
+    lstrcpyA(g_logpath, g_logdir);
     lstrcatA(g_logpath, ULT_LOG_NAME);
     ult_sysinfo_session();       // once per game launch: date, time and the machine's specs
 }

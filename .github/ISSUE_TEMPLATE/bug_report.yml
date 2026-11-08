@@ -5,15 +5,17 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please use the **debug build** for the test if you can, and attach its `ultnfs2se.log`
-        (it records your Windows version, CPU, memory, graphics and sound devices and their drivers).
-        Do not attach game files.
+        Please use the **debug build** for the test if you can, and attach its logs from the `logs`
+        folder in the game folder. `ultnfs2se.log` records your Windows version, CPU, memory, graphics
+        and sound devices and their drivers. The logs also contain your computer's name and the game
+        folder's path (which may include your Windows user name): look them over, and remove anything
+        you would rather not post, before attaching. Do not attach game files.
   - type: input
     id: build
     attributes:
       label: Patch build
       description: Release or pre-release name, normal or debug build
-      placeholder: "v1 debug"
+      placeholder: "v2 debug"
     validations:
       required: true
   - type: input
@@ -27,14 +29,14 @@ body:
     id: windows
     attributes:
       label: Windows version
-      placeholder: "Windows 98 SE"
+      placeholder: "Windows 11 24H2, or Windows 98 SE"
     validations:
       required: true
   - type: input
     id: graphics
     attributes:
       label: Graphics card and renderer
-      description: Card, memory, Glide driver version; real hardware or emulator (86Box set-up)
+      description: On Windows 11, your graphics card. On Windows 9x, the 3dfx card, its memory and Glide driver version; real hardware or emulator (86Box set-up)
       placeholder: "3dfx Voodoo3 3000 16 MB, 3dfx Glide driver 1.04, real hardware"
     validations:
       required: true
@@ -59,4 +61,4 @@ body:
     id: logs
     attributes:
       label: Debug log or crash report
-      description: Attach `ultnfs2se.log`, `dashlog.txt` and `ultnfs2se_crash.txt` from the game folder (drag the files here)
+      description: Attach the files in the game's `logs` folder (drag them here) - `ultnfs2se.log`, `dashlog.txt`, `ultnfs2se_crash.txt` if there is one, and on Windows 11 `nfs2glide.log` and `nfs2snd.log`
