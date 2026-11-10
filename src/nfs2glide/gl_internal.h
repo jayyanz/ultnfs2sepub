@@ -257,7 +257,7 @@ extern CRITICAL_SECTION g_lock;
 /* logging */
 void glog(const char *fmt, ...);
 void gl_dir_w(wchar_t *out, int n);           /* this DLL's folder, with a trailing backslash */
-int  shot_wanted(HWND hwnd);                  /* gl_shot.c: End key pressed */
+int  shot_wanted(HWND hwnd);                  /* gl_shot.c: Page Down pressed */
 struct ID3D11Device; struct ID3D11DeviceContext; struct ID3D11Texture2D;
 void shot_take(struct ID3D11Device *dev, struct ID3D11DeviceContext *ctx, struct ID3D11Texture2D *bb, int x, int y, int w, int h);
 double gnow_ms(void);

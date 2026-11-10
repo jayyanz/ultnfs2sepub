@@ -971,6 +971,7 @@ extern "C" void ult_dash_setup(void)
 #ifdef ULT_DEBUG
     g_testcrash = GetFileAttributesA("ultnfs2se_testcrash.txt") != (DWORD)-1;
 #endif
+    ult_night_race_setup();
     dash_setup();
     ULT_WHERE(0);
 }
@@ -1062,6 +1063,7 @@ extern "C" void ult_dash_unload(void)
     if (archive) { game_free(archive); archive = 0; }
     if (hd_arch) { game_free(hd_arch); hd_arch = 0; }
     dashshp = palshp = 0;
+    ult_night_race_end();
     ULT_WHERE(0);
 }
 

@@ -102,9 +102,21 @@ static void load_real(void)
 }
 
 #ifdef ULT_DEBUG
+// grDrawTriangle (12 bytes of arguments): night distance statistics (night.cpp)
+#define NIGHT_TRI_0  ((void)0)
+#define NIGHT_TRI_4  ((void)0)
+#define NIGHT_TRI_8  ((void)0)
+#define NIGHT_TRI_12 ult_night_tri(a, b, c)
+#define NIGHT_TRI_16 ((void)0)
+#define NIGHT_TRI_20 ((void)0)
+#define NIGHT_TRI_24 ((void)0)
+#define NIGHT_TRI_28 ((void)0)
+#define NIGHT_TRI_32 ((void)0)
 // after the game's grSstQueryHardware: log the 3dfx card as Glide reports it (sysinfo.cpp)
 static void after_query(u32 hwconfig, u32 ok) { ult_sysinfo_glide((const void *)hwconfig, ok, g_glide_version); }
 #define CALL_REAL(name, bytes)                                              \
+        if (IDX_##name == IDX_grDrawTriangle) NIGHT_TRI_##bytes;          \
+        if (IDX_##name == IDX_grBufferSwap) ult_night_frame();             \
         u32 r_ = fp_ ? fp_(PASS_##bytes) : 0;                               \
         if (IDX_##name == IDX_grSstQueryHardware) after_query(FIRST_##bytes, r_); \
         return r_;

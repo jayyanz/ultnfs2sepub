@@ -14,7 +14,7 @@ typedef unsigned char u8;
 #define ULT_EXE_SHA1 "b71687d01966171bcdd5d653a9beaaf028fc1e2d"
 #define ULT_LOG_NAME "ultnfs2se.log"
 extern char g_logdir[];   // "<game folder>\\logs\\" (debug build; empty until ult_log_init), util.cpp
-#define ULT_VERSION  "v2 (Release 2, Windows 11 support)"
+#define ULT_VERSION  "v3 (Release 3, night driving)"
 #define ULT_SEEN_NAME "ultnfs2se_exe.txt"   // unsupported-exe notice already shown for this hash
 
 // Logs (ultnfs2se.log, dashlog.txt) are written by the debug build only. The normal
@@ -53,6 +53,14 @@ void  ult_glide_report(void);
 
 // cockpit.cpp
 int   ult_cockpit_apply(void);
+
+// night.cpp: night driving (hold N while a race loads)
+void  ult_night_race_setup(void);
+extern "C" void ult_night_race_end(void);
+#ifdef ULT_DEBUG
+void  ult_night_tri(u32 a, u32 b, u32 c);   // debug: distances drawn at night
+void  ult_night_frame(void);
+#endif
 
 // sysinfo.cpp (debug build): session header with the machine's specs; the 3dfx card from Glide
 void  ult_sysinfo_session(void);

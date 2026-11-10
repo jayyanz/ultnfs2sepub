@@ -2,9 +2,10 @@
 //
 // Patches written at start-up (on the game's first Glide call, exe hash checked first): the
 // cockpit camera (camera.cpp), the dash hooks (dash.cpp, sky.cpp), the cockpit view clip area
-// (clip.cpp), the CD check and the data folders (cdpath.cpp). Every site is checked against
-// its original bytes, and call sites against their original targets, before anything is written;
-// if any differs, nothing is written and the game runs on plain pass-through.
+// (clip.cpp), the CD check and the data folders (cdpath.cpp), and the night check (night.cpp).
+// Every site is checked against its original bytes, and call sites against their original targets,
+// before anything is written; if any differs, nothing is written and the game runs on plain
+// pass-through.
 #include "common.h"
 #include "game.h"
 
@@ -16,6 +17,10 @@ extern "C" void ult_dash_unload_entry(void);
 extern "C" void ult_clip_entry(void);
 extern "C" void ult_dash_setup_entry(void), ult_dash_hook_entry(void), ult_mirror_pos_entry(void),
                ult_mirror_rect_entry(void), ult_border_entry(void);
+extern "C" void ult_night_hrz_entry(void), ult_night_end_entry(void);
+#ifdef ULT_DEBUG
+extern "C" void ult_movie_entry(void), ult_movie_chunk_entry(void), ult_movie_fatal_entry(void);
+#endif
 extern "C" void ult_sky_q_entry(void), ult_sky_z14_entry(void), ult_sky_z20_entry(void),
                ult_sky_z2c_entry(void), ult_sky_scissor_entry(void);
 
@@ -38,7 +43,20 @@ struct ExeAddrs {
     u32 inst_read_orig;
     u32 clip_call;       // view set-up: "call 0x431f50" (sets the clip area)
     u32 clip_orig;
+    u32 hrz_call;        // race load: "call 0x42ce30" (horizon file), night check after it (night.cpp)
+    u32 hrz_orig;
+    u32 race_unload;     // race teardown: "call 0x4579e0" (cockpit unload), night race end before it
+    u32 race_unload_orig;
     u32 title_movie;     // debug build: "jne" past the start-up title movie (titleav.dct) -> "jmp"
+#ifdef ULT_DEBUG
+    u32 movie_attract;   // debug build: "call 0x422830" (movie player), attract loop
+    u32 movie_car;       //   the same, car showcase
+    u32 movie_orig;
+    u32 movie_chunk;     // debug build: "call 0x422c00", the movie's first-chunk wait
+    u32 movie_chunk_orig;
+    u32 movie_fatal;     // debug build: "call 0x482560" (fatal error), no first chunk
+    u32 movie_fatal_orig;
+#endif
 };
 
 static const ExeAddrs SEA_SE = {
@@ -47,7 +65,12 @@ static const ExeAddrs SEA_SE = {
     { 0x42b643, 0x42b76b, 0x42b898, 0x42b9c5 }, 0x42bae4,
     0x42e310, 0x42e7f1, 0x4627f0,
     0x47edfa, 0x431f50,
+    0x461bdd, 0x42ce30,
+    0x46db9b, 0x4579e0,
     0x4081e6,
+#ifdef ULT_DEBUG
+    0x40d767, 0x412d46, 0x422830, 0x4228f8, 0x422c00, 0x42293f, 0x482560,
+#endif
 };
 
 // ---- patch list ----
@@ -86,9 +109,18 @@ static Patch g_patches[] = {
     { "data folders", 0, { 0xe8 }, 1, P_CALL, 0, 5, 0, ult_inst_read_entry },
     // Cockpit view clip area: top edge above the screen moved to y = 0 (clip.cpp)
     { "clip area", 0, { 0xe8 }, 1, P_CALL, 0, 5, 0, ult_clip_entry },
+    // Night driving: N checked after the horizon file is loaded (night.cpp)
+    { "night check", 0, { 0xe8 }, 1, P_CALL, 0, 5, 0, ult_night_hrz_entry },
+    // Night race end from the race teardown, so split screen races end too (night.cpp)
+    { "night race end", 0, { 0xe8 }, 1, P_CALL, 0, 5, 0, ult_night_end_entry },
 #ifdef ULT_DEBUG
     // Debug build only: skip the intro movie (a conditional jump made unconditional)
     { "intro movie skip (debug build)", 0, { 0x75,0x14, 0xe8,0x13,0xc5,0x06,0x00, 0xb8,0xa0,0x62,0x4c,0x00 }, 12, P_BYTES, 0, 1, b_jmp_short, 0 },
+    // Debug build only: movie diagnostics (debug/moviediag.cpp)
+    { "movie log, attract (debug build)", 0, { 0xe8 }, 1, P_CALL, 0, 5, 0, ult_movie_entry },
+    { "movie log, car showcase (debug build)", 0, { 0xe8 }, 1, P_CALL, 0, 5, 0, ult_movie_entry },
+    { "movie first chunk log (debug build)", 0, { 0xe8 }, 1, P_CALL, 0, 5, 0, ult_movie_chunk_entry },
+    { "movie error log (debug build)", 0, { 0xe8 }, 1, P_CALL, 0, 5, 0, ult_movie_fatal_entry },
 #endif
 };
 #define NPATCH (sizeof g_patches / sizeof g_patches[0])
@@ -108,8 +140,14 @@ static void fill_addresses(const ExeAddrs &a)
     g_patches[13].va = a.cd_check;
     g_patches[14].va = a.inst_read;
     g_patches[15].va = a.clip_call;
+    g_patches[16].va = a.hrz_call;
+    g_patches[17].va = a.race_unload;
 #ifdef ULT_DEBUG
-    g_patches[16].va = a.title_movie;
+    g_patches[18].va = a.title_movie;
+    g_patches[19].va = a.movie_attract;
+    g_patches[20].va = a.movie_car;
+    g_patches[21].va = a.movie_chunk;
+    g_patches[22].va = a.movie_fatal;
 #endif
 }
 
@@ -126,6 +164,13 @@ static int check_call_target(const Patch &p, const ExeAddrs &a)
     if (p.va == a.border_hook) return rel32_target(p.va) == a.border_orig;
     if (p.va == a.inst_read) return rel32_target(p.va) == a.inst_read_orig;
     if (p.va == a.clip_call) return rel32_target(p.va) == a.clip_orig;
+    if (p.va == a.hrz_call) return rel32_target(p.va) == a.hrz_orig;
+    if (p.va == a.race_unload) return rel32_target(p.va) == a.race_unload_orig;
+#ifdef ULT_DEBUG
+    if (p.va == a.movie_attract || p.va == a.movie_car) return rel32_target(p.va) == a.movie_orig;
+    if (p.va == a.movie_chunk) return rel32_target(p.va) == a.movie_chunk_orig;
+    if (p.va == a.movie_fatal) return rel32_target(p.va) == a.movie_fatal_orig;
+#endif
     return 1;
 }
 

@@ -1,10 +1,11 @@
-# ultnfs2se: cockpit view and Windows 11 support for Need for Speed II SE (3dfx)
+# ultnfs2se: cockpit view, night driving and Windows 11 support for Need for Speed II SE (3dfx)
 
 Need for Speed II Special Edition (1997) shipped with two versions of the game: a software-rendered
 one (`NFS2SEN.EXE`) with a full cockpit view, and a 3dfx Glide one (`NFS2SEA.EXE`) without it. This
 project brings the software version's cockpit to the 3dfx version: the dashboard, steering wheel,
 working needles, gear readout, digital dash and the rear-view mirror in the dash glass, for every car.
-It also runs the 3dfx version on Windows 11, with no 3dfx card, through its own Glide wrapper.
+It also brings the software version's hidden night driving (hold N while a race loads), and runs the
+3dfx version on Windows 11, with no 3dfx card, through its own Glide wrapper.
 
 The game is long out of sale and depends on car manufacturer licences, so a re-release is unlikely. This
 project is about preservation: keeping the best version of the game playable on the hardware it was made for.
@@ -54,11 +55,12 @@ else is needed (no registry entries, no disc in the drive afterwards).
    - the files `NFS2SEA.EXE`, `EACSND.DLL` and `DSETUP.DLL`;
    - the file `INSTALL.NFS`, then rename the copy in the game folder to `INSTALL.WIN`.
 3. Clear the read-only flag the files kept from the CD, or the game cannot save its settings and lap
-   records (see Settings and records not saving, below). In a Command Prompt, with your own folder:
+   records, and closes when it tries to play a movie (see Settings and records not saving, below). In
+   a Command Prompt, with your own folder:
 
        attrib -r "C:\Games\Need for Speed II SE\*" /s /d
 
-4. Download `ultnfs2se-v2.zip` from the release and copy everything in it into the game folder:
+4. Download `ultnfs2se-v3.zip` from the release and copy everything in it into the game folder:
    `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `SDL3.dll`, `SDL3-LICENSE.txt` and `nfs2glide.ini`.
    Leave EA's `EACSND.DLL` where it is.
 5. Start `NFS2SEA.EXE` (make a shortcut to it if you like). In a race, press **C** to change the
@@ -69,7 +71,7 @@ steps 1 to 3 (copy the disc's `FEDATA` and `GAMEDATA` into it too, as in Playing
 
 The game opens borderless full screen at the 4:3 size of your desktop (1440x1080 on a 1920x1080
 screen), with vsync. To play in a window instead, set `Windowed=1` in `nfs2glide.ini` (its size is
-`Width` and `Height`), or press Alt+Enter at any time; `VSync=0` turns vsync off. **End** saves a
+`Width` and `Height`), or press Alt+Enter at any time; `VSync=0` turns vsync off. **Page Down** saves a
 screenshot as a PNG in a `screenshots` folder in the game folder. The game runs at most 60 frames a second either way,
 as on a 3dfx card.
 
@@ -81,7 +83,9 @@ when tested; if Windows warns about them, check the SHA-1s against the release n
 If you copied the game files off the disc yourself (the Windows 11 install, or the disc's `FEDATA`
 and `GAMEDATA` folders for playing without the disc), Windows keeps them read-only, as they were on
 the CD. The game then cannot save its settings or lap records: they are back to the defaults each time
-you start it. A normal install with EA's installer is not affected.
+you start it. It also cannot open its movies, so it closes with "SHOWDCT: No DCT chunks found!" when it
+plays one (for example after about 30 seconds left on the main menu). A normal install with EA's
+installer is not affected.
 
 To fix it, clear the read-only flag on the game folder once. Open a Command Prompt and run (with
 your own game folder):
@@ -94,7 +98,7 @@ change to all subfolders and files.
 ## Install on Windows 95 and 98
 
 1. Install the game from the disc as normal, choosing the 3dfx version.
-2. Download `ultnfs2se-v2.zip` from the release and copy `glide2x.dll` into the game folder (the
+2. Download `ultnfs2se-v3.zip` from the release and copy `glide2x.dll` into the game folder (the
    folder with `NFS2SEA.EXE`, by default `C:\Program Files\Electronic Arts\Need For Speed II SE`).
    The other files can go in too: they are only used on Windows 11, so the same folder then also
    works there.
@@ -117,6 +121,25 @@ installer may have copied EA's own `glide2x.dll` into the game folder. Ours woul
 only uses the Glide driver in the Windows System folder. Back up any existing `glide2x.dll` in the
 game folder before copying ours in, and make sure a working Glide driver is in the System folder.
 Issues raised for these cards are not handled.
+
+## Night driving
+
+The software version has a hidden night mode: hold **N** while a race loads. With our DLL the 3dfx
+version has it too, on Windows 95 and 98 and on Windows 11.
+
+1. Choose the race as normal and start it.
+2. Hold **N** from the moment the loading screen appears until the race starts.
+
+The race is at night: a black sky, and the road and scenery fading to near black with distance, with
+the software version's own night curve and colour. Every track, every car and every camera view,
+split screen and the cockpit view included. A replay of a night race plays at night too, in the
+same game session (after the game is restarted, hold N while the replay loads); hold N while a day
+race's replay loads to see it at night. Restarting a night race keeps it at night. The next race is
+by day unless N is held again.
+
+For the night race the view distance is set to its shortest and the horizon is off, as in the
+software version; your own view distance and horizon settings are put back when the race ends. The
+in-race view distance keys still work at night; the horizon stays off.
 
 ## Playing without the disc
 
@@ -141,11 +164,11 @@ The game is back to original. If you backed up a `glide2x.dll` before installing
 
 Each release has two builds, each a zip of the same files:
 
-- **Normal** (`ultnfs2se-v2.zip`): for playing. Writes no logs. The only files it
-  can write are `ultnfs2se_exe.txt` (see Unsupported exe, below), screenshots when you press End (on
+- **Normal** (`ultnfs2se-v3.zip`): for playing. Writes no logs. The only files it
+  can write are `ultnfs2se_exe.txt` (see Unsupported exe, below), screenshots when you press Page Down (on
   Windows 11), and, on Windows 9x if Windows will not load the Glide driver from the System folder
   directly, `nfs2g3dx.dll`, a copy of that driver it then loads from the game folder instead.
-- **Debug** (`ultnfs2se-v2-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
+- **Debug** (`ultnfs2se-v3-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
   folder in the game folder: `ultnfs2se.log` and `dashlog.txt`, `ultnfs2se_crash.txt` if the game
   crashes or ends itself unexpectedly, and on Windows 11 `nfs2glide.log` and `nfs2snd.log`. Skips the
   intro movie. Delete the `logs` folder any time. The logs record your PC's set-up, including the
@@ -166,7 +189,6 @@ game runs as normal. The message is not shown again for that exe (it is recorded
   and 98 it is meant for real 3dfx hardware with 3dfx's own drivers; on Windows 11 it brings its own
   wrapper.
 - **Split screen:** the cockpit is not available in two-player split screen.
-- **Night driving** is not part of this release (Release 3).
 - **Windows 11, not yet:** Wine, Proton and Steam Deck, SDL controller support (Xbox
   triggers), a settings menu. Network play on Windows 11 is untested.
 - **Ferrari 355 speedometer in mph:** the dash keeps its km/h dial art with imperial units, as in the
@@ -181,6 +203,14 @@ The cockpit follows the software version's art and behaviour. Deliberate differe
 | Item | Software version | With our DLL |
 |---|---|---|
 | Ferrari F50 rear-view mirror | The mirror view is 2 columns narrower than the glass, leaving a black sliver at the right tip | The glass is filled completely, the 15 left-tip pixels copying the view's edge pixel |
+| View distance after a night race | Stays at the shortest setting | Put back to your own setting |
+
+Night driving uses the software version's night curve and colour. The 3dfx version fades each
+pixel by its own distance, where the software version shades each polygon by its average distance,
+so long walls and roads fade slightly earlier along their length; the 3dfx version's brighter
+gamma makes up for it. Smoke and dirt look different at night (and by day) because the two
+versions ship different art for them: the software version's are shade maps, the 3dfx version's
+painted grey and brown.
 
 ## Building from source
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## v3 (Release 3): released 10 Nov 2026
+
+Night driving from the software version in the 3dfx version, on Windows 95 and 98 and on Windows 11.
+Full notes: [`docs/release-notes-v3.md`](docs/release-notes-v3.md).
+
+**Added**
+- Night driving: hold N while a race loads. Black sky, and the software version's night curve and
+  colour drawn as Glide table fog; every track, car and camera view, cockpit and split screen
+  included. A replay of a night race plays at night.
+- The view distance (shortest) and horizon (off) used for a night race are put back to the player's
+  own settings when the race ends; the software version keeps the shortest view distance.
+- Debug build: night race lines in `ultnfs2se.log`; movie diagnostics for "SHOWDCT: No DCT chunks
+  found!".
+- `tests/game/night_test.py`.
+- README: Night driving section.
+
+**Changed**
+- Windows 11: the screenshot key is now Page Down (was End).
+- README: a read-only movie file makes the game close when it plays that movie ("SHOWDCT: No DCT
+  chunks found!", for example after about 30 seconds on the main menu); the manual install step that
+  clears the read-only flag fixes it.
+
 ## v2 (Release 2): released 8 Nov 2026
 
 Windows 11 support through our own Glide wrapper (`nfs2glide.dll`, Direct3D 11) and sound driver

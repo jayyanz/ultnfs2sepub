@@ -1,4 +1,4 @@
-/* Screenshots: the End key saves the game picture as shown (the 4:3 image at
+/* Screenshots: the Page Down key saves the game picture as shown (the 4:3 image at
  * the size it is drawn on screen, gamma applied, no black bars) as a PNG in a "screenshots" folder in
  * the game folder: screenshots\nfs2se_YYYY-MM-DD_HH-MM-SS-mmm.png. Every build.
  *
@@ -50,11 +50,11 @@ static DWORD WINAPI shot_write(LPVOID arg)
     return 0;
 }
 
-/* End pressed (edge) while the game window is in front */
+/* Page Down pressed (edge) while the game window is in front */
 int shot_wanted(HWND hwnd)
 {
     static int was;
-    int down = (GetAsyncKeyState(VK_END) & 0x8000) != 0;
+    int down = (GetAsyncKeyState(VK_NEXT) & 0x8000) != 0;
     int fire = down && !was && GetForegroundWindow() == hwnd;
     was = down;
 #if NFS2_DEBUG
