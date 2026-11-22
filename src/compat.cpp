@@ -483,6 +483,16 @@ static int input_fixes(void)
             && write_call(0x40598f, ult_menu_stick_entry) && write_code(0x405994, b_tail, sizeof b_tail)) n++;
         else ult_log("compat: menu joystick reads not as expected; left as they were");
     }
+    {
+        // Force feedback jolts (collisions, landings, gear changes): after each jolt the game holds
+        // the next one off for an eighth of the jolt's duration, but it shifts the address of the
+        // duration instead of the duration (0x4766b4, mov ecx, edx), so the hold-off lasts for the
+        // rest of the race and only the first jolt of a race is ever sent. Now mov ecx, [edx].
+        static const u8 jolt_orig[] = { 0x89, 0xd1, 0x6a, 0x00, 0xc1, 0xf9, 0x03 };
+        static const u8 jolt_new[] = { 0x8b, 0x0a };
+        if (code_matches(0x4766b4, jolt_orig, sizeof jolt_orig) && write_code(0x4766b4, jolt_new, sizeof jolt_new)) n++;
+        else ult_log("compat: force jolt hold-off not as expected; left as it was");
+    }
     if (hook_in("USER32.DLL", G_IAT_KEYBDEVENT, "keybd_event", (void *)hook_kbe, (void **)&g_real_kbe)) n++;
     if (hook_in("DINPUT.DLL", G_IAT_DINPUTCREATE, "DirectInputCreateA", (void *)hook_dic, (void **)&g_real_dic)) n++;
     return n;
@@ -534,7 +544,7 @@ void ult_compat_apply(void)
     total++;
 #endif
     g_nt_exit = 1;
-    ult_log("compat: %d of 6 input fixes (Alt+F4 quits; lock keys left alone; mouse buffer overflow accepted; menu stick at 30%%; menu stick read every frame; SDL gamepads through nfs2input.dll)", input_fixes());
+    ult_log("compat: %d of 7 input fixes (Alt+F4 quits; lock keys left alone; mouse buffer overflow accepted; menu stick at 30%%; menu stick read every frame; force jolt hold-off; SDL gamepads through nfs2input.dll)", input_fixes());
     if (hide_network()) ult_log("compat: modem, serial link and network hidden from the game type choices (no IPX on Windows NT)");
 #ifdef ULT_DEBUG
     if (hook_in("USER32.DLL", G_IAT_POSTMESSAGE, "PostMessageA", (void *)hook_pma, (void **)&g_real_pma))

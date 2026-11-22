@@ -1,5 +1,33 @@
 # Changelog
 
+## v4.1 (Release 4.1): released 22 Nov 2026
+
+Controller rumble on Windows 11. Full notes: [`docs/release-notes-v4.1.md`](docs/release-notes-v4.1.md).
+
+**Added**
+- Windows 11: rumble. Gamepad 1 reports force feedback to the game, and the game's own force
+  effects (car and wall collisions, landings, gear changes, the surface off the road) play as SDL
+  rumble: jolts mainly on the heavy motor, the road feel on the light motor. The game's force
+  feedback strength screen sets the strength. `nfs2glide.ini`: `[input]` `Rumble=0` turns it off.
+  Rumble is stopped within about a third of a second when the game stops reading the gamepad. In
+  split screen the effects are those of player 2's car, as the original game makes them.
+- Debug build: the force effects the game creates, and each jolt and road effect it starts, changes
+  and stops, in `nfs2input.log`; the game's force feedback state and control mappings at each race
+  in `ultnfs2se.log`.
+- README: Rumble.
+
+**Changed**
+- Windows 11: a real force feedback device (wheel or joystick), when connected, is listed before
+  Gamepad 1 and Gamepad 2, so it is the game's first joystick and gets the force effects (since v4
+  the gamepads were always first, which left a force feedback wheel without effects). Untested on a
+  real wheel.
+- The shipped `nfs2glide.ini` has the `[input]` section.
+
+**Fixed (original game, Windows 11)**
+- Only the first force feedback jolt of each race was sent: the hold-off after a jolt used the
+  address of the jolt's duration instead of the duration. Now every jolt is sent, each held off for
+  an eighth of the previous one's duration, as the code intends.
+
 ## v4 (Release 4): released 22 Nov 2026
 
 Windows 11 complete: SDL 3 gamepads, the remaining Windows 11 fixes, multiplayer choices that cannot

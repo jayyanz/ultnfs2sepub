@@ -932,6 +932,19 @@ static void race_log(void)
         GAME_U32(0x50ffd4u), GAME_U32(0x50ffd8u), GAME_U32(0x50ffdcu), GAME_U32(0x50ffe0u),
         GAME_U32(0x50ffe4u), GAME_U32(0x50ffe8u), GAME_U32(0x50ffecu), GAME_U32(0x50fff0u),
         GAME_U32(0x50fff4u), GAME_U32(0x50fff8u), GAME_U32(0x50fffcu));
+    // Force feedback state and the control mappings it is decided from (one player: ten words; split
+    // screen: ten pairs, player 1 then player 2), raw, for working out which car gets the effects.
+    LOG("  force: devices %x, on %x, car %08x (cars %08x %08x), strength %d",
+        GAME_U32(0x4d7708u), GAME_U32(0x4d770cu), GAME_U32(0x4d7728u), GAME_U32(0x50fad8u), GAME_U32(0x50fadcu),
+        GAME_U32(0x510ca4u) & 0xff);
+    LOG("  controls, one player: %x %x %x %x %x %x %x %x %x %x",
+        GAME_U32(0x510bdcu), GAME_U32(0x510be0u), GAME_U32(0x510be4u), GAME_U32(0x510be8u), GAME_U32(0x510becu),
+        GAME_U32(0x510bf0u), GAME_U32(0x510bf4u), GAME_U32(0x510bf8u), GAME_U32(0x510bfcu), GAME_U32(0x510c00u));
+    LOG("  controls, split screen (player 1, player 2): %x %x, %x %x, %x %x, %x %x, %x %x, %x %x, %x %x, %x %x, %x %x, %x %x",
+        GAME_U32(0x510c04u), GAME_U32(0x510c08u), GAME_U32(0x510c0cu), GAME_U32(0x510c10u), GAME_U32(0x510c14u),
+        GAME_U32(0x510c18u), GAME_U32(0x510c1cu), GAME_U32(0x510c20u), GAME_U32(0x510c24u), GAME_U32(0x510c28u),
+        GAME_U32(0x510c2cu), GAME_U32(0x510c30u), GAME_U32(0x510c34u), GAME_U32(0x510c38u), GAME_U32(0x510c3cu),
+        GAME_U32(0x510c40u), GAME_U32(0x510c44u), GAME_U32(0x510c48u), GAME_U32(0x510c4cu), GAME_U32(0x510c50u));
 }
 
 static void names_of(u32 mask, const char *const *names, u32 count, char *out, int cap)
@@ -1056,6 +1069,7 @@ extern "C" void ult_dash_unload(void)
 {
     ULT_WHERE("dash unload");
     LOG("unload: dash %08x hd %08x", archive, hd_arch);
+    LOG("unload: force on %x, car %08x (cars %08x %08x)", GAME_U32(0x4d770cu), GAME_U32(0x4d7728u), GAME_U32(0x50fad8u), GAME_U32(0x50fadcu));
 #if defined(ULT_DEBUG) && !defined(ULT_TEST)
     s_in_race = 0;
     s_unload_tick = GetTickCount(); s_unloaded = 1;

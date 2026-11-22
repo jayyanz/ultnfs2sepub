@@ -8,9 +8,9 @@
  *
  * What the game gets:
  *  - the real DirectInput (System folder dinput.dll) for the keyboard, the mouse and any
- *    controller SDL does not handle as a gamepad, such as wheels and pedals (force feedback
- *    included);
- *  - two virtual joysticks, "Gamepad 1" and "Gamepad 2" (split screen), always present, each
+ *    controller SDL does not handle as a gamepad, such as wheels and pedals;
+ *  - two virtual joysticks, "Gamepad 1" and "Gamepad 2" (split screen), always present (listed
+ *    first, unless a real force feedback device is connected: see Rumble), each
  *    filled from SDL's first and second gamepad when the game reads it. With no gamepad
  *    connected they read centred and released, so unplugging never fails a read and a gamepad
  *    connected later just starts working. Gamepads SDL takes over are left out of the real
@@ -26,6 +26,15 @@
  *   buttons   1 bottom face, 2 right face, 3 left face, 4 top face, 5 left shoulder,
  *             6 right shoulder, 7 back, 8 start, 9 left stick, 10 right stick
  * The game reads X, Y, Z, Rz, both sliders, the first hat and the buttons (never Rx or Ry).
+ *
+ * Rumble: Gamepad 1 reports force feedback, so the game sends it the force effects it would send
+ * a force feedback joystick (it only ever sends them to the first joystick it lists). They are
+ * kept here and played as SDL rumble each time the game reads the gamepad: jolts (constant force)
+ * mainly on the heavy motor, the road feel (periodic) on the light motor; the steering spring has
+ * no rumble equivalent and is accepted and ignored. nfs2glide.ini, [input] Rumble=0 turns it off
+ * (Gamepad 1 then reports no force feedback, as before). When a real force feedback device (a wheel)
+ * is connected, it is listed before the gamepads instead, so that it is the game's first joystick
+ * and gets the effects; the gamepads then do not rumble.
  *
  * Normal build: no log. Debug build: logs\nfs2input.log.
  */
@@ -49,6 +58,7 @@
 
 #define NPADS 2
 #define NBUTTONS 10
+#define NEFFECTS 32
 
 /* ---- log ------------------------------------------------------------------- */
 static HANDLE g_logf = INVALID_HANDLE_VALUE;
@@ -104,6 +114,7 @@ static struct {
     uint16_t (__cdecl *GetGamepadProduct)(SDL_Gamepad *);
     const char *(__cdecl *GetGamepadName)(SDL_Gamepad *);
     int (__cdecl *AddGamepadMappingsFromFile)(const char *);
+    bool (__cdecl *RumbleGamepad)(SDL_Gamepad *, uint16_t, uint16_t, uint32_t);
     void (__cdecl *free)(void *);
 #ifdef ULT_DEBUG
     SDL_JoystickID (__cdecl *AttachVirtualJoystick)(const void *);
@@ -117,6 +128,8 @@ static CRITICAL_SECTION g_cs;
 static int g_sdl_state;                 /* 0 not tried, 1 ready, -1 failed */
 static SDL_Gamepad *g_pad[NPADS];
 static double g_last_update, g_last_scan;
+static int g_rumble = 1;                /* nfs2glide.ini [input] Rumble */
+static int g_real_ff;                   /* a real force feedback device is listed before the gamepads */
 
 static int load_sdl(void)
 {
@@ -133,6 +146,7 @@ static int load_sdl(void)
     GET(UpdateGamepads, "UpdateGamepads") GET(GetGamepadVendor, "GetGamepadVendor")
     GET(GetGamepadProduct, "GetGamepadProduct") GET(GetGamepadName, "GetGamepadName")
     GET(AddGamepadMappingsFromFile, "AddGamepadMappingsFromFile") GET(free, "free")
+    GET(RumbleGamepad, "RumbleGamepad")
 #ifdef ULT_DEBUG
     GET(AttachVirtualJoystick, "AttachVirtualJoystick") GET(OpenJoystick, "OpenJoystick")
     GET(SetJoystickVirtualAxis, "SetJoystickVirtualAxis") GET(SetJoystickVirtualButton, "SetJoystickVirtualButton")
@@ -285,6 +299,7 @@ static const GUID g_pad_product = { 0x6e667332, 0x696e, 0x7075, { 0x74, 0x00, 0x
 static const GUID g_iid_unknown  = { 0x00000000, 0x0000, 0x0000, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const GUID g_iid_device   = { 0x5944e680, 0xc92e, 0x11cf, { 0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0, 0 } };
 static const GUID g_iid_device2  = { 0x5944e682, 0xc92e, 0x11cf, { 0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0, 0 } };
+static const GUID g_iid_effect   = { 0xe7e1f7c0, 0x88d2, 0x11d0, { 0x9a, 0xd0, 0x00, 0xa0, 0xc9, 0xa0, 0x6e, 0x35 } };
 static const GUID g_guid_x  = { 0xa36d02e0, 0xc9f3, 0x11cf, { 0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0, 0 } };
 static const GUID g_guid_y  = { 0xa36d02e1, 0xc9f3, 0x11cf, { 0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0, 0 } };
 static const GUID g_guid_z  = { 0xa36d02e2, 0xc9f3, 0x11cf, { 0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0, 0 } };
@@ -314,9 +329,21 @@ typedef struct VPad {
     DWORD deadzone[NVAXES];             /* DIPROP_DEADZONE, 0..10000 */
     DWORD data_size;                    /* from SetDataFormat */
     int logged_first_read;
+    /* force feedback, played as rumble (Gamepad 1 only, unless Rumble=0) */
+    int ff;
+    DWORD ff_gain;                      /* DIPROP_FFGAIN, 0..10000 */
+    int ff_paused, ff_off;              /* DISFFC_PAUSE; DISFFC_SETACTUATORSOFF */
+    double ff_pause_t;
+    struct VEff *eff[NEFFECTS];
+    unsigned last_low, last_high;       /* last rumble sent, 0..65535 */
+    double last_rumble_t, last_read_t;  /* last rumble command; last time the game read or drove the pad */
+    BYTE buttons[NBUTTONS];             /* last buttons read, for effects on a trigger button */
 } VPad;
 
 #define VP(p) ((VPad *)(p))
+static void rumble_now(VPad *v);
+static struct VPad *g_vpads[NPADS];      /* the gamepad objects the game holds (g_cs) */
+static HANDLE g_watch;                  /* rumble_watch thread */
 typedef struct VPadVtbl {
     HRESULT (WINAPI *QueryInterface)(void *, REFIID, void **);
     ULONG (WINAPI *AddRef)(void *);
@@ -361,16 +388,21 @@ static ULONG WINAPI vp_addref(void *p) { return (ULONG)InterlockedIncrement(&VP(
 static ULONG WINAPI vp_release(void *p)
 {
     LONG r = InterlockedDecrement(&VP(p)->refs);
-    if (r == 0) HeapFree(GetProcessHeap(), 0, p);
+    if (r == 0) {
+        EnterCriticalSection(&g_cs);
+        if (g_vpads[VP(p)->slot] == VP(p)) g_vpads[VP(p)->slot] = NULL;
+        LeaveCriticalSection(&g_cs);
+        HeapFree(GetProcessHeap(), 0, p);
+    }
     return (ULONG)r;
 }
 
 static HRESULT WINAPI vp_caps(void *p, LPDIDEVCAPS c)
 {
-    (void)p;
     if (!c || c->dwSize < 0x2c) return DIERR_INVALIDPARAM;
     memset((char *)c + 4, 0, c->dwSize - 4);
-    c->dwFlags = DIDC_ATTACHED;
+    c->dwFlags = DIDC_ATTACHED | (VP(p)->ff ? DIDC_FORCEFEEDBACK : 0);
+    if (VP(p)->ff) c->dwFFSamplePeriod = c->dwFFMinTimeResolution = 1000;
     c->dwDevType = DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_GAMEPAD << 8) | DIDEVTYPE_HID;
     c->dwAxes = NVAXES;
     c->dwButtons = NBUTTONS;
@@ -456,6 +488,10 @@ static HRESULT WINAPI vp_getprop(void *p, REFGUID g, LPDIPROPHEADER h)
         ((LPDIPROPDWORD)h)->dwData = VP(p)->deadzone[a];
         return DI_OK;
     }
+    if ((DWORD_PTR)g == (DWORD_PTR)DIPROP_FFGAIN && VP(p)->ff) {
+        ((LPDIPROPDWORD)h)->dwData = VP(p)->ff_gain;
+        return DI_OK;
+    }
     return DIERR_UNSUPPORTED;
 }
 
@@ -476,7 +512,14 @@ static HRESULT WINAPI vp_setprop(void *p, REFGUID g, LPCDIPROPHEADER h)
             if (a < 0 || a == i) VP(p)->deadzone[i] = ((const DIPROPDWORD *)h)->dwData;
         return DI_OK;
     }
-    return DI_OK;               /* buffer size, saturation and the rest: accepted, nothing to do */
+    if ((DWORD_PTR)g == (DWORD_PTR)DIPROP_FFGAIN && VP(p)->ff) {
+        DWORD gain = ((const DIPROPDWORD *)h)->dwData;
+        VP(p)->ff_gain = gain > 10000 ? 10000 : gain;
+        ilog("gamepad %d: force gain %lu of 10000", VP(p)->slot + 1, VP(p)->ff_gain);
+        rumble_now(VP(p));
+        return DI_OK;
+    }
+    return DI_OK;               /* buffer size, saturation, auto-centre and the rest: accepted, nothing to do */
 }
 
 static HRESULT WINAPI vp_ok(void *p) { (void)p; return DI_OK; }
@@ -524,6 +567,251 @@ static void start_button(int slot, int down)
     if (down) ilog("gamepad %d: Start, sent as Escape", slot + 1);
 }
 
+
+/* ---- force effects on a virtual gamepad, played as rumble ------------------------ */
+/* Share of an effect's strength sent to each motor (heavy low-frequency, light high-frequency). */
+#define JOLT_LOW   1.0          /* constant and ramp forces: collisions, landings, gear changes */
+#define JOLT_HIGH  0.5
+#define ROAD_LOW   0.0          /* periodic forces: the road feel */
+#define ROAD_HIGH  0.6
+#define RUMBLE_HOLD_MS 300      /* each rumble command lasts this long, and is renewed while the game */
+#define RUMBLE_RESEND_MS 100    /* reads the gamepad; with no read for that long, rumble_watch stops it */
+
+enum { EK_CONSTANT, EK_RAMP, EK_PERIODIC, EK_OTHER };
+static const char *const g_ek_name[] = { "constant", "ramp", "periodic", "condition or other" };
+
+typedef struct VEff {
+    const struct VEffVtbl *lpVtbl;
+    LONG refs;
+    VPad *pad;
+    int idx, kind;
+    GUID guid;
+    DWORD duration;                     /* microseconds, or INFINITE */
+    DWORD gain;                         /* 0..10000 */
+    DWORD trigger;                      /* button offset in DIJOYSTATE, or DIEB_NOTRIGGER */
+    LONG direction;                     /* hundredths of a degree (polar), logged only */
+    LONG magnitude;                     /* 0..10000 */
+    DWORD period;                       /* microseconds, periodic only, logged only */
+    int playing;
+    DWORD iterations;
+    double start_t;
+    long sets;
+} VEff;
+#define VE(p) ((VEff *)(p))
+typedef struct VEffVtbl {
+    HRESULT (WINAPI *QueryInterface)(void *, REFIID, void **);
+    ULONG (WINAPI *AddRef)(void *);
+    ULONG (WINAPI *Release)(void *);
+    HRESULT (WINAPI *Initialize)(void *, HINSTANCE, DWORD, REFGUID);
+    HRESULT (WINAPI *GetEffectGuid)(void *, LPGUID);
+    HRESULT (WINAPI *GetParameters)(void *, LPDIEFFECT, DWORD);
+    HRESULT (WINAPI *SetParameters)(void *, LPCDIEFFECT, DWORD);
+    HRESULT (WINAPI *Start)(void *, DWORD, DWORD);
+    HRESULT (WINAPI *Stop)(void *);
+    HRESULT (WINAPI *GetEffectStatus)(void *, LPDWORD);
+    HRESULT (WINAPI *Download)(void *);
+    HRESULT (WINAPI *Unload)(void *);
+    HRESULT (WINAPI *Escape)(void *, LPDIEFFESCAPE);
+} VEffVtbl;
+
+/* Is the effect producing force now? Ends a timed effect that has run out. Called with g_cs held. */
+static int eff_active(VEff *e, double t)
+{
+    VPad *v = e->pad;
+    if (e->playing && e->duration != INFINITE && e->iterations != INFINITE
+        && t - e->start_t >= (double)e->duration / 1000.0 * (double)(e->iterations ? e->iterations : 1))
+        e->playing = 0;
+    if (e->playing) return 1;
+    if (e->trigger != DIEB_NOTRIGGER && e->trigger >= 0x30 && e->trigger < 0x30 + NBUTTONS)
+        return v->buttons[e->trigger - 0x30] != 0;      /* plays while its trigger button is held */
+    return 0;
+}
+
+/* Send the rumble for the effects playing now. Called with g_cs held; g may be NULL (no gamepad). */
+static void rumble_update(VPad *v, SDL_Gamepad *g)
+{
+    double t = now_ms(), low = 0, high = 0;
+    unsigned l, h;
+    int i;
+    if (!v->ff) return;
+    v->last_read_t = t;
+    if (!v->ff_paused && !v->ff_off)
+        for (i = 0; i < NEFFECTS; i++) {
+            VEff *e = v->eff[i];
+            double a;
+            if (!e || e->kind == EK_OTHER || !eff_active(e, t)) continue;
+            a = (double)e->magnitude / 10000.0 * (double)e->gain / 10000.0 * (double)v->ff_gain / 10000.0;
+            if (e->kind == EK_PERIODIC) { low += a * ROAD_LOW; high += a * ROAD_HIGH; }
+            else { low += a * JOLT_LOW; high += a * JOLT_HIGH; }
+        }
+    if (low > 1.0) low = 1.0;
+    if (high > 1.0) high = 1.0;
+    l = (unsigned)(low * 65535.0 + 0.5);
+    h = (unsigned)(high * 65535.0 + 0.5);
+    if (!g) { v->last_low = v->last_high = 0; return; }
+    if (l == v->last_low && h == v->last_high && (!(l | h) || t - v->last_rumble_t < RUMBLE_RESEND_MS)) return;
+    if (!sdl.RumbleGamepad(g, (uint16_t)l, (uint16_t)h, (l | h) ? RUMBLE_HOLD_MS : 0) && (l | h) && !v->last_low && !v->last_high)
+        ilog("gamepad %d: rumble not played (%s)", v->slot + 1, sdl.GetError());
+    v->last_low = l;
+    v->last_high = h;
+    v->last_rumble_t = t;
+}
+
+/* SDL only ends a rumble command when it is next asked to update, which happens when the game reads
+   a gamepad. So that rumble cannot be left on when the game stops reading (a loading screen, a
+   hang), this thread stops it once the game has not read or driven the gamepad for RUMBLE_HOLD_MS. */
+static DWORD WINAPI rumble_watch(LPVOID unused)
+{
+    (void)unused;
+    for (;;) {
+        int i;
+        Sleep(50);
+        EnterCriticalSection(&g_cs);
+        for (i = 0; i < NPADS; i++) {
+            VPad *v = g_vpads[i];
+            if (v && (v->last_low | v->last_high) && now_ms() - v->last_read_t >= RUMBLE_HOLD_MS) {
+                if (g_sdl_state > 0 && g_pad[i]) sdl.RumbleGamepad(g_pad[i], 0, 0, 0);
+                v->last_low = v->last_high = 0;
+            }
+        }
+        LeaveCriticalSection(&g_cs);
+    }
+    return 0;
+}
+
+/* After a change the game made (start, stop, pause): do not wait for its next read. */
+static void rumble_now(VPad *v)
+{
+    EnterCriticalSection(&g_cs);
+    rumble_update(v, g_sdl_state > 0 ? g_pad[v->slot] : NULL);
+    LeaveCriticalSection(&g_cs);
+}
+
+static ULONG WINAPI vp_release(void *p);
+static HRESULT WINAPI ve_qi(void *p, REFIID riid, void **out)
+{
+    if (guid_eq(riid, &g_iid_unknown) || guid_eq(riid, &g_iid_effect)) {
+        InterlockedIncrement(&VE(p)->refs);
+        *out = p;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG WINAPI ve_addref(void *p) { return (ULONG)InterlockedIncrement(&VE(p)->refs); }
+static ULONG WINAPI ve_release(void *p)
+{
+    LONG r = InterlockedDecrement(&VE(p)->refs);
+    if (r == 0) {
+        VPad *v = VE(p)->pad;
+        EnterCriticalSection(&g_cs);
+        v->eff[VE(p)->idx] = NULL;
+        LeaveCriticalSection(&g_cs);
+        rumble_now(v);
+        HeapFree(GetProcessHeap(), 0, p);
+        vp_release(v);
+    }
+    return (ULONG)r;
+}
+static HRESULT WINAPI ve_init(void *p, HINSTANCE i, DWORD v, REFGUID g) { (void)p; (void)i; (void)v; (void)g; return DI_OK; }
+static HRESULT WINAPI ve_guid(void *p, LPGUID g) { if (!g) return DIERR_INVALIDPARAM; *g = VE(p)->guid; return DI_OK; }
+static HRESULT WINAPI ve_getparams(void *p, LPDIEFFECT e, DWORD f) { (void)p; (void)e; (void)f; return DIERR_UNSUPPORTED; }
+
+static void eff_log(VEff *e, const char *what)
+{
+    if (e->kind == EK_PERIODIC)
+        ilog("gamepad %d effect %d (periodic) %s: magnitude %ld, period %lu us (%.1f Hz), gain %lu", e->pad->slot + 1, e->idx, what,
+             e->magnitude, e->period, e->period ? 1000000.0 / (double)e->period : 0.0, e->gain);
+    else
+        ilog("gamepad %d effect %d (%s) %s: magnitude %ld, %lu ms, direction %ld, gain %lu", e->pad->slot + 1, e->idx,
+             g_ek_name[e->kind], what, e->magnitude, e->duration == INFINITE ? 0ul : e->duration / 1000, e->direction / 100, e->gain);
+}
+
+static HRESULT WINAPI ve_start(void *p, DWORD iterations, DWORD flags)
+{
+    VEff *e = VE(p);
+    VPad *v = e->pad;
+    int i;
+    EnterCriticalSection(&g_cs);
+    if (flags & DIES_SOLO)
+        for (i = 0; i < NEFFECTS; i++) if (v->eff[i]) v->eff[i]->playing = 0;
+    e->playing = 1;
+    e->iterations = iterations;
+    e->start_t = now_ms();
+    LeaveCriticalSection(&g_cs);
+    if (e->kind != EK_OTHER) eff_log(e, "started");
+    rumble_now(v);
+    return DI_OK;
+}
+
+static HRESULT WINAPI ve_setparams(void *p, LPCDIEFFECT d, DWORD flags)
+{
+    VEff *e = VE(p);
+    int changed = 0;
+    if (!d) return DIERR_INVALIDPARAM;
+    EnterCriticalSection(&g_cs);
+    if (flags & DIEP_DURATION) { changed |= e->duration != d->dwDuration; e->duration = d->dwDuration; }
+    if (flags & DIEP_GAIN) { changed |= e->gain != d->dwGain; e->gain = d->dwGain > 10000 ? 10000 : d->dwGain; }
+    if (flags & DIEP_TRIGGERBUTTON) e->trigger = d->dwTriggerButton;
+    if ((flags & DIEP_DIRECTION) && d->rglDirection && d->cAxes) e->direction = d->rglDirection[0];
+    if ((flags & DIEP_TYPESPECIFICPARAMS) && d->lpvTypeSpecificParams) {
+        LONG m = e->magnitude;
+        if (e->kind == EK_CONSTANT && d->cbTypeSpecificParams >= sizeof(DICONSTANTFORCE))
+            m = ((const DICONSTANTFORCE *)d->lpvTypeSpecificParams)->lMagnitude;
+        else if (e->kind == EK_RAMP && d->cbTypeSpecificParams >= sizeof(DIRAMPFORCE)) {
+            LONG a = ((const DIRAMPFORCE *)d->lpvTypeSpecificParams)->lStart, b = ((const DIRAMPFORCE *)d->lpvTypeSpecificParams)->lEnd;
+            if (a < 0) a = -a;
+            if (b < 0) b = -b;
+            m = a > b ? a : b;
+        } else if (e->kind == EK_PERIODIC && d->cbTypeSpecificParams >= sizeof(DIPERIODIC)) {
+            const DIPERIODIC *per = (const DIPERIODIC *)d->lpvTypeSpecificParams;
+            m = (LONG)per->dwMagnitude;
+            changed |= e->period != per->dwPeriod;
+            e->period = per->dwPeriod;
+        }
+        if (m < 0) m = -m;
+        if (m > 10000) m = 10000;
+        changed |= m != e->magnitude;
+        e->magnitude = m;
+    }
+    e->sets++;
+    changed = changed && e->playing;
+    LeaveCriticalSection(&g_cs);
+    if (flags & DIEP_START) return ve_start(p, 1, 0);
+    if (changed && e->kind != EK_OTHER) eff_log(e, "changed");
+    rumble_now(e->pad);
+    return DI_OK;
+}
+
+static HRESULT WINAPI ve_stop(void *p)
+{
+    VEff *e = VE(p);
+    int was;
+    EnterCriticalSection(&g_cs);
+    was = e->playing;
+    e->playing = 0;
+    LeaveCriticalSection(&g_cs);
+    if (was && e->kind != EK_OTHER) ilog("gamepad %d effect %d (%s) stopped", e->pad->slot + 1, e->idx, g_ek_name[e->kind]);
+    rumble_now(e->pad);
+    return DI_OK;
+}
+static HRESULT WINAPI ve_status(void *p, LPDWORD out)
+{
+    VEff *e = VE(p);
+    if (!out) return DIERR_INVALIDPARAM;
+    EnterCriticalSection(&g_cs);
+    if (e->playing && !e->pad->ff_paused) eff_active(e, now_ms());
+    *out = e->playing ? DIEGES_PLAYING : 0;
+    LeaveCriticalSection(&g_cs);
+    return DI_OK;
+}
+static HRESULT WINAPI ve_download(void *p) { (void)p; return DI_OK; }
+static HRESULT WINAPI ve_unload(void *p) { return ve_stop(p); }
+static HRESULT WINAPI ve_escape(void *p, LPDIEFFESCAPE e) { (void)p; (void)e; return DIERR_UNSUPPORTED; }
+
+static const VEffVtbl g_veff_vtbl = { ve_qi, ve_addref, ve_release, ve_init, ve_guid, ve_getparams, ve_setparams, ve_start,
+                                      ve_stop, ve_status, ve_download, ve_unload, ve_escape };
+
 static void fill_state(VPad *v, DIJOYSTATE *s)
 {
     SDL_Gamepad *g;
@@ -561,6 +849,8 @@ static void fill_state(VPad *v, DIJOYSTATE *s)
         for (i = 0; i < NBUTTONS; i++) s->rgbButtons[i] = sdl.GetGamepadButton(g, g_vbtn_sdl[i]) ? 0x80 : 0;
     }
     start_button(v->slot, g && sdl.GetGamepadButton(g, B_START));
+    memcpy(v->buttons, s->rgbButtons, NBUTTONS);
+    rumble_update(v, g);
     LeaveCriticalSection(&g_cs);
 }
 
@@ -670,13 +960,91 @@ static HRESULT WINAPI vp_devinfo(void *p, LPDIDEVICEINSTANCEA d)
 }
 static HRESULT WINAPI vp_cpl(void *p, HWND w, DWORD f) { (void)p; (void)w; (void)f; return DI_OK; }
 static HRESULT WINAPI vp_init(void *p, HINSTANCE i, DWORD v, REFGUID g) { (void)p; (void)i; (void)v; (void)g; return DI_OK; }
-/* no force feedback on the gamepads (wheels keep theirs through the real DirectInput) */
-static HRESULT WINAPI vp_createeffect(void *p, REFGUID g, LPCDIEFFECT e, void **o, LPUNKNOWN u)
-{ (void)p; (void)g; (void)e; (void)u; if (o) *o = NULL; return DIERR_UNSUPPORTED; }
+/* Force feedback: the effects are kept and played as rumble (see rumble_update). Without it
+   (Gamepad 2, or Rumble=0) the gamepad reports none and these refuse. */
+static HRESULT WINAPI vp_createeffect(void *p, REFGUID g, LPCDIEFFECT d, void **o, LPUNKNOWN u)
+{
+    VPad *v = VP(p);
+    VEff *e;
+    int i;
+    (void)u;
+    if (o) *o = NULL;
+    if (!v->ff) return DIERR_UNSUPPORTED;
+    if (!o || !g) return DIERR_INVALIDPARAM;
+    e = (VEff *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *e);
+    if (!e) return DIERR_OUTOFMEMORY;
+    e->lpVtbl = &g_veff_vtbl;
+    e->refs = 1;
+    e->pad = v;
+    e->guid = *g;
+    e->gain = 10000;
+    e->duration = INFINITE;
+    e->trigger = DIEB_NOTRIGGER;
+    /* the standard effect GUIDs differ only in the last byte of their first part */
+    e->kind = (g->Data1 & 0xffffff00) != 0x13541c00 ? EK_OTHER : g->Data1 == 0x13541c20 ? EK_CONSTANT
+            : g->Data1 == 0x13541c21 ? EK_RAMP : g->Data1 <= 0x13541c26 ? EK_PERIODIC : EK_OTHER;
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < NEFFECTS && v->eff[i]; i++) {}
+    if (i < NEFFECTS) { e->idx = i; v->eff[i] = e; }
+    LeaveCriticalSection(&g_cs);
+    if (i == NEFFECTS) { HeapFree(GetProcessHeap(), 0, e); return DIERR_DEVICEFULL; }
+    InterlockedIncrement(&v->refs);
+    if (d) ve_setparams(e, d, DIEP_ALLPARAMS);
+    eff_log(e, "created");
+    *o = e;
+    return DI_OK;
+}
 static HRESULT WINAPI vp_enumeffects(void *p, void *cb, LPVOID r, DWORD t) { (void)p; (void)cb; (void)r; (void)t; return DI_OK; }
 static HRESULT WINAPI vp_effectinfo(void *p, void *i, REFGUID g) { (void)p; (void)i; (void)g; return DIERR_UNSUPPORTED; }
-static HRESULT WINAPI vp_ffstate(void *p, LPDWORD s) { (void)p; (void)s; return DIERR_UNSUPPORTED; }
-static HRESULT WINAPI vp_ffcmd(void *p, DWORD c) { (void)p; (void)c; return DIERR_UNSUPPORTED; }
+static HRESULT WINAPI vp_ffstate(void *p, LPDWORD s)
+{
+    VPad *v = VP(p);
+    int i, any = 0, playing = 0;
+    if (!v->ff) return DIERR_UNSUPPORTED;
+    if (!s) return DIERR_INVALIDPARAM;
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < NEFFECTS; i++) if (v->eff[i]) { any = 1; playing |= v->eff[i]->playing; }
+    LeaveCriticalSection(&g_cs);
+    *s = DIGFFS_POWERON | (v->ff_off ? DIGFFS_ACTUATORSOFF : DIGFFS_ACTUATORSON) | (v->ff_paused ? DIGFFS_PAUSED : 0)
+       | (any ? 0 : DIGFFS_EMPTY) | (playing ? 0 : DIGFFS_STOPPED);
+    return DI_OK;
+}
+static HRESULT WINAPI vp_ffcmd(void *p, DWORD c)
+{
+    VPad *v = VP(p);
+    double t = now_ms();
+    int i;
+    if (!v->ff) return DIERR_UNSUPPORTED;
+    EnterCriticalSection(&g_cs);
+    switch (c) {
+    case DISFFC_RESET:
+        v->ff_paused = v->ff_off = 0;   /* and stop everything */
+        /* fall through */
+    case DISFFC_STOPALL:
+        for (i = 0; i < NEFFECTS; i++) if (v->eff[i]) v->eff[i]->playing = 0;
+        break;
+    case DISFFC_PAUSE:
+        if (!v->ff_paused) { v->ff_paused = 1; v->ff_pause_t = t; }
+        break;
+    case DISFFC_CONTINUE:
+        if (v->ff_paused) {             /* effects carry on from where they were */
+            for (i = 0; i < NEFFECTS; i++)
+                if (v->eff[i] && v->eff[i]->start_t < v->ff_pause_t) v->eff[i]->start_t += t - v->ff_pause_t;
+            v->ff_paused = 0;
+        }
+        break;
+    case DISFFC_SETACTUATORSON: v->ff_off = 0; break;
+    case DISFFC_SETACTUATORSOFF: v->ff_off = 1; break;
+    default:
+        LeaveCriticalSection(&g_cs);
+        return DIERR_INVALIDPARAM;
+    }
+    LeaveCriticalSection(&g_cs);
+    ilog("gamepad %d: force command %s", v->slot + 1, c == DISFFC_RESET ? "reset" : c == DISFFC_STOPALL ? "stop all"
+         : c == DISFFC_PAUSE ? "pause" : c == DISFFC_CONTINUE ? "continue" : c == DISFFC_SETACTUATORSON ? "actuators on" : "actuators off");
+    rumble_now(v);
+    return DI_OK;
+}
 static HRESULT WINAPI vp_enumcreated(void *p, void *cb, LPVOID r, DWORD f) { (void)p; (void)cb; (void)r; (void)f; return DI_OK; }
 static HRESULT WINAPI vp_escape(void *p, LPDIEFFESCAPE e) { (void)p; (void)e; return DIERR_UNSUPPORTED; }
 static HRESULT WINAPI vp_senddata(void *p, DWORD sz, LPCDIDEVICEOBJECTDATA d, LPDWORD n, DWORD f)
@@ -698,6 +1066,16 @@ static VPad *vpad_new(int slot)
     v->refs = 1;
     v->slot = slot;
     for (i = 0; i < NVAXES; i++) { v->lo[i] = 0; v->hi[i] = 65535; }
+    /* the game sends force effects to its first joystick only: Gamepad 1, unless a real force
+       feedback device was listed before it */
+    v->ff = slot == 0 && g_rumble && !g_real_ff;
+    v->ff_gain = 10000;
+    if (v->ff) {
+        EnterCriticalSection(&g_cs);
+        g_vpads[slot] = v;
+        if (!g_watch) g_watch = CreateThread(NULL, 0, rumble_watch, NULL, 0, NULL);
+        LeaveCriticalSection(&g_cs);
+    }
     return v;
 }
 
@@ -756,38 +1134,78 @@ static HRESULT WINAPI dw_create(void *p, REFGUID g, LPDIRECTINPUTDEVICEA *out, L
 }
 
 /* real devices: a joystick SDL has as a gamepad (same USB vendor and product) is left out */
-struct EnumCtx { LPDIENUMDEVICESCALLBACKA cb; LPVOID ref; int stopped; };
+static int sdl_has(LPCDIDEVICEINSTANCEA d)
+{
+    WORD vid = LOWORD(d->guidProduct.Data1), pid = HIWORD(d->guidProduct.Data1);
+    int i, hidden = 0;
+    EnterCriticalSection(&g_cs);
+    if (sdl_ready())
+        for (i = 0; i < NPADS; i++)
+            if (g_pad[i] && sdl.GetGamepadVendor(g_pad[i]) == vid && sdl.GetGamepadProduct(g_pad[i]) == pid) hidden = 1;
+    LeaveCriticalSection(&g_cs);
+    return hidden;
+}
+
+/* The real joysticks with force feedback, found first: they are listed before the gamepads. */
+#define NFFDEV 8
+struct FFList { GUID guid[NFFDEV]; int n; };
+static BOOL CALLBACK enum_ff(LPCDIDEVICEINSTANCEA d, LPVOID ctx)
+{
+    struct FFList *l = (struct FFList *)ctx;
+    if (GET_DIDEVICE_TYPE(d->dwDevType) == DIDEVTYPE_JOYSTICK && l->n < NFFDEV && !sdl_has(d)) l->guid[l->n++] = d->guidInstance;
+    return DIENUM_CONTINUE;
+}
+static int in_list(const struct FFList *l, const GUID *g)
+{
+    int i;
+    for (i = 0; i < l->n; i++) if (guid_eq(&l->guid[i], g)) return 1;
+    return 0;
+}
+
+struct EnumCtx { LPDIENUMDEVICESCALLBACKA cb; LPVOID ref; int stopped; const struct FFList *ff; int ff_pass; };
 static BOOL CALLBACK enum_real(LPCDIDEVICEINSTANCEA d, LPVOID ctx)
 {
     struct EnumCtx *c = (struct EnumCtx *)ctx;
     if (GET_DIDEVICE_TYPE(d->dwDevType) == DIDEVTYPE_JOYSTICK) {
         WORD vid = LOWORD(d->guidProduct.Data1), pid = HIWORD(d->guidProduct.Data1);
-        int i, hidden = 0;
-        EnterCriticalSection(&g_cs);
-        if (sdl_ready())
-            for (i = 0; i < NPADS; i++)
-                if (g_pad[i] && sdl.GetGamepadVendor(g_pad[i]) == vid && sdl.GetGamepadProduct(g_pad[i]) == pid) hidden = 1;
-        LeaveCriticalSection(&g_cs);
+        int hidden, ff = c->ff && in_list(c->ff, &d->guidInstance);
+        if (c->ff && ff != c->ff_pass) return DIENUM_CONTINUE;      /* listed in the other pass */
+        hidden = sdl_has(d);
         ilog("DirectInput joystick \"%s\" (vendor %04x, product %04x): %s", d->tszProductName, vid, pid,
-             hidden ? "left out, it is an SDL gamepad" : "passed to the game");
+             hidden ? "left out, it is an SDL gamepad" : ff ? "passed to the game first (force feedback)" : "passed to the game");
         if (hidden) return DIENUM_CONTINUE;
-    }
+    } else if (c->ff_pass) return DIENUM_CONTINUE;
     if (c->cb(d, c->ref) == DIENUM_STOP) { c->stopped = 1; return DIENUM_STOP; }
     return DIENUM_CONTINUE;
 }
 
 static HRESULT WINAPI dw_enum(void *p, DWORD type, LPDIENUMDEVICESCALLBACKA cb, LPVOID ref, DWORD flags)
 {
-    struct EnumCtx c = { cb, ref, 0 };
+    struct EnumCtx c = { cb, ref, 0, NULL, 0 };
+    struct FFList ff;
+    ff.n = 0;
     if (type == 0 || type == DIDEVTYPE_JOYSTICK) {
         int i;
+        /* The game creates its force effects on the first joystick only. A real force feedback
+           device goes first, so a wheel keeps its effects; otherwise Gamepad 1 is first and plays
+           them as rumble. */
+        IDirectInput_EnumDevices(DW(p)->real, DIDEVTYPE_JOYSTICK, enum_ff, &ff, (flags & DIEDFL_ATTACHEDONLY) | DIEDFL_FORCEFEEDBACK);
+        g_real_ff = ff.n > 0;
+        if (ff.n) {
+            c.ff = &ff;
+            c.ff_pass = 1;
+            IDirectInput_EnumDevices(DW(p)->real, DIDEVTYPE_JOYSTICK, enum_real, &c, flags);
+            if (c.stopped) return DI_OK;
+            c.ff_pass = 0;
+        }
         for (i = 0; i < NPADS; i++) {
             DIDEVICEINSTANCEA d;
             d.dwSize = sizeof d;
+            if ((flags & DIEDFL_FORCEFEEDBACK) && !(i == 0 && g_rumble && !g_real_ff)) continue;   /* asked for force feedback devices only */
             pad_instance(i, &d);
             if (cb(&d, ref) == DIENUM_STOP) return DI_OK;
         }
-        ilog("game lists joysticks: Gamepad 1 and 2 (SDL) first");
+        ilog("game lists joysticks: %sGamepad 1 and 2 (SDL)%s", ff.n ? "force feedback device first, then " : "", ff.n ? "" : " first");
     }
     return IDirectInput_EnumDevices(DW(p)->real, type, enum_real, &c, flags);
 }
@@ -847,6 +1265,11 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         GetModuleFileNameA(inst, g_dir, sizeof g_dir);
         s = strrchr(g_dir, '\\');
         if (s) s[1] = 0;
+        {
+            char ini[MAX_PATH];
+            _snprintf(ini, sizeof ini, "%snfs2glide.ini", g_dir);
+            g_rumble = GetPrivateProfileIntA("input", "Rumble", 1, ini) != 0;
+        }
         if (NFS2_DEBUG) {
             char path[MAX_PATH], pc[64];
             DWORD n = sizeof pc;
@@ -859,6 +1282,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
             if (!GetComputerNameA(pc, &n)) lstrcpyA(pc, "?");
             ilog("==== nfs2input.dll (SDL3 gamepads) " NFS2_VERSION_LINE "  %04d-%02d-%02d %02d:%02d:%02d, pc %s", st.wYear, st.wMonth,
                  st.wDay, st.wHour, st.wMinute, st.wSecond, pc);
+            ilog("rumble %s (nfs2glide.ini [input] Rumble)", g_rumble ? "on" : "off");
         }
     } else if (reason == DLL_PROCESS_DETACH) {
         /* no SDL calls here: the loader lock is held */

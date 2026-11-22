@@ -6,7 +6,7 @@ project brings the software version's cockpit to the 3dfx version: the dashboard
 working needles, gear readout, digital dash and the rear-view mirror in the dash glass, for every car.
 It also brings the software version's hidden night driving (hold N while a race loads), and runs the
 3dfx version on Windows 11, with no 3dfx card, through its own Glide wrapper, with modern gamepads
-(separate triggers, plug in at any time).
+(separate triggers, plug in at any time, rumble).
 
 The game is long out of sale and depends on car manufacturer licences, so a re-release is unlikely. This
 project is about preservation: keeping the best version of the game playable on the hardware it was made for.
@@ -61,7 +61,7 @@ else is needed (no registry entries, no disc in the drive afterwards).
 
        attrib -r "C:\Games\Need for Speed II SE\*" /s /d
 
-4. Download `ultnfs2se-v4.zip` from the release and copy everything in it into the game folder:
+4. Download `ultnfs2se-v4.1.zip` from the release and copy everything in it into the game folder:
    `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `nfs2input.dll`, `SDL3.dll`, `SDL3-LICENSE.txt`,
    `gamecontrollerdb.txt`, `gamecontrollerdb-LICENSE.txt`, `nfs2glide.ini`, and this `README.md` and
    `LICENSE`. Leave EA's `EACSND.DLL` where it is.
@@ -134,10 +134,40 @@ sliders; the D-pad is the point-of-view hat.
 - **The D-pad moves round the menus** as the left stick does. In a race it steers too, at full lock.
   It also counts as the left stick when you map controls, so map steering with the stick.
 
+### Rumble
+
+The game has force feedback for the force feedback joysticks and wheels of 1997. On Windows 11 the
+first gamepad now receives those effects and plays them as rumble, with nothing to set up:
+
+- **What rumbles:** hitting another car, hitting a wall or roadside object, landing after a jump,
+  each gear change, and the surface under the car when you leave the road. These are the game's own
+  effects; it has none for the normal road surface or for skidding tyres. A replay at normal speed
+  rumbles too, as the game sends the effects again.
+- **Gamepad 1 only, for one car.** The game sends its force effects to its first controller and to
+  no other. In split screen it makes them for player 2's car, as the original game does, so
+  Gamepad 1 rumbles for player 2's car whoever is holding it: right when player 2 drives with
+  Gamepad 1, odd when player 1 does. Turn rumble off for split screen if that bothers you.
+- **The controls must be mapped to the gamepad** (the game sends no effects when you drive with the
+  keyboard).
+- **Strength:** the game's own force feedback strength screen (Options, then Controls) sets the
+  rumble strength; 0 turns it off.
+- **Off switch:** to turn rumble off completely, set `Rumble=0` under `[input]` in `nfs2glide.ini`
+  (if you kept an older `nfs2glide.ini` without that section, add the two lines at the end).
+  Gamepad 1 then reports no force feedback and behaves as in v4.
+
+      [input]
+      Rumble=0
+
+- Tested with an Xbox controller. Other gamepads with rumble that SDL supports (PlayStation, Switch
+  and others) should work but are untested. Trigger rumble and the DualSense's adaptive triggers
+  are not used.
 
 Steering wheels, pedals and any controller SDL does not recognise as a gamepad keep using the game's
-own DirectInput, exactly as before. A pad SDL takes over is not listed twice. On Windows 95 and 98
-nothing changes: controllers use DirectInput as in the original.
+own DirectInput, exactly as before. A pad SDL takes over is not listed twice. The game sends its
+force effects to the first joystick only, so **a force feedback wheel or joystick, when one is
+connected, is listed before the gamepads** and gets the effects (the gamepads then do not rumble).
+This is untested on a real force feedback wheel. On Windows 95 and 98 nothing changes: controllers
+use DirectInput as in the original.
 
 ## Multiplayer
 
@@ -182,7 +212,7 @@ change to all subfolders and files.
 ## Install on Windows 95 and 98
 
 1. Install the game from the disc as normal, choosing the 3dfx version.
-2. Download `ultnfs2se-v4.zip` from the release and copy `glide2x.dll` into the game folder (the
+2. Download `ultnfs2se-v4.1.zip` from the release and copy `glide2x.dll` into the game folder (the
    folder with `NFS2SEA.EXE`, by default `C:\Program Files\Electronic Arts\Need For Speed II SE`).
    The other files can go in too: they are only used on Windows 11, so the same folder then also
    works there.
@@ -249,11 +279,11 @@ The game is back to original. If you backed up a `glide2x.dll` before installing
 
 Each release has two builds, each a zip of the same files:
 
-- **Normal** (`ultnfs2se-v4.zip`): for playing. Writes no logs. The only files it
+- **Normal** (`ultnfs2se-v4.1.zip`): for playing. Writes no logs. The only files it
   can write are `ultnfs2se_exe.txt` (see Unsupported exe, below), screenshots when you press Page Down (on
   Windows 11), and, on Windows 9x if Windows will not load the Glide driver from the System folder
   directly, `nfs2g3dx.dll`, a copy of that driver it then loads from the game folder instead.
-- **Debug** (`ultnfs2se-v4-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
+- **Debug** (`ultnfs2se-v4.1-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
   folder in the game folder: `ultnfs2se.log` and `dashlog.txt`, `ultnfs2se_crash.txt` if the game
   crashes or ends itself unexpectedly, and on Windows 11 `nfs2glide.log`, `nfs2snd.log` and
   `nfs2input.log`. Skips the intro movie. Delete the `logs` folder any time. The logs record your PC's set-up, including the
@@ -274,8 +304,8 @@ game runs as normal. The message is not shown again for that exe (it is recorded
   and 98 it is meant for real 3dfx hardware with 3dfx's own drivers; on Windows 11 it brings its own
   wrapper.
 - **Split screen:** the cockpit is not available in two-player split screen.
-- **Windows 11, not yet:** a settings menu; force feedback for gamepads (wheels with force feedback
-  keep it through DirectInput); multiplayer other than split screen (see Multiplayer).
+- **Windows 11, not yet:** a settings menu; rumble for each player's own car in split screen, for
+  skidding tyres and in the triggers; multiplayer other than split screen (see Multiplayer).
 - **Ferrari 355 speedometer in mph:** the dash keeps its km/h dial art with imperial units, as in the
   software version (the HUD speed reads mph correctly). The game never loads the disc's mph dash file.
 - **Ford Indigo:** its dash has no mirror of its own, so the cockpit view keeps the game's usual 3dfx
