@@ -153,7 +153,9 @@ static FARPROC resolve(int i)
 #ifdef ULT_DEBUG
     if (i == IDX_grBufferClear && !g_calls[i]) log_second_loader();
 #endif
-    if (!g_calls[i]++) ult_log("first call %s", g_names[i]);
+    u32 n = g_calls[i];
+    if (n != 0xFFFFFFFFu) g_calls[i] = n + 1;   // stops at its maximum, so a long session never logs a second "first call"
+    if (!n) ult_log("first call %s", g_names[i]);
     if (i == IDX_grGlideShutdown) g_glide_shut = 1;
     return g_fn[i];
 }
@@ -162,7 +164,11 @@ void ult_glide_report(void)
 {
     int used = 0;
     for (int i = 0; i < GLIDE_COUNT; i++)
-        if (g_calls[i]) { used++; ult_log("  calls %-30s %lu", g_names[i], (unsigned long)g_calls[i]); }
+        if (g_calls[i]) {
+            used++;
+            ult_log("  calls %-30s %lu%s", g_names[i], (unsigned long)g_calls[i],
+                    g_calls[i] == 0xFFFFFFFFu ? " or more" : "");
+        }
     ult_log("%d of %d Glide functions called", used, GLIDE_COUNT);
 }
 

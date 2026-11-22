@@ -39,6 +39,10 @@
 #define G_IAT_TERMINATETHREAD   0x4c457cu   // TerminateThread (Windows NT: does nothing, compat.cpp)
 #define G_IAT_SLEEPEX           0x4c4578u   // SleepEx (Windows 11: C runtime window wait at 0x47f089, compat.cpp)
 #define G_IAT_LOADLIBRARY       0x4c4518u   // LoadLibraryA (Windows 11: EACSND.DLL -> nfs2snd.dll, compat.cpp)
+#define G_IAT_DINPUTCREATE      0x4c461cu   // DirectInputCreateA (DINPUT; Windows 11: nfs2input.dll, SDL gamepads, compat.cpp)
+#define G_IAT_KEYBDEVENT        0x4c441cu   // keybd_event (USER32; Windows 11: lock keys left alone, compat.cpp)
+#define G_KEY_SCANCODE          0x5613acu   // key-down handler: scan code of the key being handled (compat.cpp)
+#define G_GAMETYPE_TEXTS        0x4d05b4u   // front end "game type" choices: text ids, 0 ends the list (compat.cpp)
 
 // ---- data ----
 #define G_CUR_TEX    0x4d2cc4u   // texture currently set (ST_TEXTURE)

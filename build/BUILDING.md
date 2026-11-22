@@ -1,10 +1,11 @@
 # Building the DLLs
 
-Three DLLs, all with the same pinned MinGW-w64 toolchain (below):
+Four DLLs, all with the same pinned MinGW-w64 toolchain (below):
 
 - `glide2x.dll` (C++): `build/build_mingw.sh`. Runs on Windows 9x and Windows 11.
 - `nfs2glide.dll` (C, the Windows 11 Glide wrapper on Direct3D 11): `tools/wrapper/build_nfs2glide.sh`.
 - `nfs2snd.dll` (C, the Windows 11 sound driver on SDL 3): `tools/wrapper/build_nfs2snd.sh`.
+- `nfs2input.dll` (C, Windows 11 game controllers on SDL 3): `tools/wrapper/build_nfs2input.sh`.
 
 ## Pinned toolchain
 
@@ -63,16 +64,18 @@ same SHA-1. Check a fresh build against the SHA-1s in that release's notes.
 
 ## The Windows 11 DLLs
 
-    ULT_VER="v3 (Release 3)" tools/wrapper/build_nfs2glide.sh               # out/nfs2glide/nfs2glide.dll
-    ULT_VER="v3 (Release 3)" ULT_DEBUG=1 tools/wrapper/build_nfs2glide.sh    # out/nfs2glide_debug/ (nfs2glide.log)
-    ULT_VER="v3 (Release 3)" tools/wrapper/build_nfs2snd.sh                  # out/nfs2snd/nfs2snd.dll
-    ULT_VER="v3 (Release 3)" ULT_DEBUG=1 tools/wrapper/build_nfs2snd.sh      # out/nfs2snd_debug/ (nfs2snd.log)
+    ULT_VER="v4 (Release 4)" tools/wrapper/build_nfs2glide.sh                # out/nfs2glide/nfs2glide.dll
+    ULT_VER="v4 (Release 4)" ULT_DEBUG=1 tools/wrapper/build_nfs2glide.sh    # out/nfs2glide_debug/ (nfs2glide.log)
+    ULT_VER="v4 (Release 4)" tools/wrapper/build_nfs2snd.sh                  # out/nfs2snd/nfs2snd.dll
+    ULT_VER="v4 (Release 4)" ULT_DEBUG=1 tools/wrapper/build_nfs2snd.sh      # out/nfs2snd_debug/ (nfs2snd.log)
+    ULT_VER="v4 (Release 4)" tools/wrapper/build_nfs2input.sh                # out/nfs2input/nfs2input.dll
+    ULT_VER="v4 (Release 4)" ULT_DEBUG=1 tools/wrapper/build_nfs2input.sh    # out/nfs2input_debug/ (nfs2input.log)
 
 - `ULT_VER` is the version text built into the DLL. Use the release's own text, as above, to get the
   release's SHA-1s; without it the scripts use `git describe` (or `dev` outside a git checkout).
 - `build_nfs2glide.sh` runs `tools/wrapper/gen_glide_stubs.py` first (needs `python3`), which
   rewrites `src/nfs2glide/gl_stubs.c` and `nfs2glide.def` from `glide2x_exports.txt` and `gl_api.c`.
-- These two DLLs are only ever loaded on Windows NT and later, so the Windows 98 guard and the
+- These DLLs are only ever loaded on Windows NT and later, so the Windows 98 guard and the
   toolchain check above do not apply to them; build them with the pinned toolchain all the same.
 - No SDL or DirectX SDK is needed to build: `nfs2snd.dll` loads `SDL3.dll` at run time, and
   `nfs2glide.dll` compiles its shaders at run time with Windows' own `d3dcompiler_47.dll`
@@ -81,6 +84,10 @@ same SHA-1. Check a fresh build against the SHA-1s in that release's notes.
   `SDL3-3.2.26-win32-x86.zip` from github.com/libsdl-org/SDL/releases (tag `release-3.2.26`);
   `SDL3.dll` SHA-1 `357b8e9e343bae63c78f904138554f7b1a64aef1`. Its licence (zlib) is
   `dist/SDL3-LICENSE.txt`; `dist/nfs2glide.ini` is the ini in the release zip.
+- `nfs2input.dll` also loads `SDL3.dll` at run time. `gamecontrollerdb.txt` in the release is
+  SDL_GameControllerDB (github.com/mdqinc/SDL_GameControllerDB) at commit
+  `c0f11d40b91f57853ce9714c703e119d8243f91c`, unchanged, SHA-1
+  `016addb4a67beb8254c5347522a0a04b8ab8d801`; its licence (zlib) is `dist/gamecontrollerdb-LICENSE.txt`.
 
 ## Trying a newer toolchain
 

@@ -5,7 +5,8 @@ one (`NFS2SEN.EXE`) with a full cockpit view, and a 3dfx Glide one (`NFS2SEA.EXE
 project brings the software version's cockpit to the 3dfx version: the dashboard, steering wheel,
 working needles, gear readout, digital dash and the rear-view mirror in the dash glass, for every car.
 It also brings the software version's hidden night driving (hold N while a race loads), and runs the
-3dfx version on Windows 11, with no 3dfx card, through its own Glide wrapper.
+3dfx version on Windows 11, with no 3dfx card, through its own Glide wrapper, with modern gamepads
+(separate triggers, plug in at any time).
 
 The game is long out of sale and depends on car manufacturer licences, so a re-release is unlikely. This
 project is about preservation: keeping the best version of the game playable on the hardware it was made for.
@@ -60,9 +61,10 @@ else is needed (no registry entries, no disc in the drive afterwards).
 
        attrib -r "C:\Games\Need for Speed II SE\*" /s /d
 
-4. Download `ultnfs2se-v3.zip` from the release and copy everything in it into the game folder:
-   `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `SDL3.dll`, `SDL3-LICENSE.txt` and `nfs2glide.ini`.
-   Leave EA's `EACSND.DLL` where it is.
+4. Download `ultnfs2se-v4.zip` from the release and copy everything in it into the game folder:
+   `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `nfs2input.dll`, `SDL3.dll`, `SDL3-LICENSE.txt`,
+   `gamecontrollerdb.txt`, `gamecontrollerdb-LICENSE.txt`, `nfs2glide.ini`, and this `README.md` and
+   `LICENSE`. Leave EA's `EACSND.DLL` where it is.
 5. Start `NFS2SEA.EXE` (make a shortcut to it if you like). In a race, press **C** to change the
    camera view: the cockpit view is now one of the views.
 
@@ -75,8 +77,90 @@ screen), with vsync. To play in a window instead, set `Windowed=1` in `nfs2glide
 screenshot as a PNG in a `screenshots` folder in the game folder. The game runs at most 60 frames a second either way,
 as on a 3dfx card.
 
-Windows Defender: the files are not signed. Microsoft Defender found nothing in the release files
-when tested; if Windows warns about them, check the SHA-1s against the release notes.
+Windows Defender, SmartScreen and other antivirus: the files are not signed. Microsoft Defender found
+nothing in the release files when tested. Windows may show "Windows protected your PC" (SmartScreen)
+the first time, because the download is new and little known: choose **More info**, then **Run
+anyway**, after checking the SHA-1s against the release notes. Other antivirus programs sometimes
+flag game patches that change a program in memory, as ours does; if yours removes a DLL, check its
+SHA-1 and add the game folder as an exception. Never turn your antivirus off to install this.
+
+Also on Windows 11 only:
+
+- **Alt+F4** quits the game at once (the original ignores it on Windows 11).
+- **Caps Lock, Num Lock and Scroll Lock** are left as you set them. The original game switches them
+  on or off for the whole PC when it starts; it does not need them.
+- **The mouse in the menus** should no longer stutter or stop with a fast (1000 Hz) gaming mouse
+  (fixed from the game's code; not tested with such a mouse).
+- **Modem, serial link and network play are not offered** (see Multiplayer, below).
+
+## Controllers
+
+On Windows 11, gamepads go through SDL 3 (`nfs2input.dll`), so Xbox, PlayStation (DualShock 4 and
+DualSense), Nintendo Switch and most other gamepads work the same way, with the community controller
+database (`gamecontrollerdb.txt`) for less common pads. Tested with an Xbox controller; the others
+should work but are untested.
+
+- The game sees two controllers, **Gamepad 1** and **Gamepad 2** (for split screen), whether or not
+  anything is plugged in. The first pad you connect is Gamepad 1, the second Gamepad 2.
+- **Plug in or unplug at any time**, also during a race: an unplugged pad reads as released, and the
+  game carries on (the original quits on a disconnect, and never sees a pad plugged in after it
+  starts).
+- **The triggers are separate axes**, so you can map accelerate and brake to them and press both at
+  once (the original sees an Xbox pad's triggers as one shared axis).
+- Map the controls in the game's Controls screen as usual. Leave the sticks and triggers at rest
+  when you start mapping, then move or press the one you want.
+
+The buttons are by position, the same on every pad:
+
+| Game's button | Position | Xbox | PlayStation | Switch |
+|---|---|---|---|---|
+| Button 1 | Bottom face | A | Cross | B |
+| Button 2 | Right face | B | Circle | A |
+| Button 3 | Left face | X | Square | Y |
+| Button 4 | Top face | Y | Triangle | X |
+| Button 5, 6 | Left, right shoulder | LB, RB | L1, R1 | L, R |
+| Button 7, 8 | Back, Start | View, Menu | Create, Options | -, + |
+| Button 9, 10 | Left, right stick click | LS, RS | L3, R3 | |
+
+Axes: left stick X and Y (steering), left trigger Z, right trigger Rz, right stick on the two
+sliders; the D-pad is the point-of-view hat.
+
+- **The menus move with a light push of the stick** (30% of the way; the original needs half way),
+  answer every push at once and repeat while you hold a direction (the original read the stick only
+  about twice a second and missed quick pushes).
+- **In the menus** the bottom face button (A on Xbox) selects and the right face button (B) goes
+  back.
+- **Start** pauses the race (it works as the Escape key); press it again to continue.
+- **The D-pad moves round the menus** as the left stick does. In a race it steers too, at full lock.
+  It also counts as the left stick when you map controls, so map steering with the stick.
+
+
+Steering wheels, pedals and any controller SDL does not recognise as a gamepad keep using the game's
+own DirectInput, exactly as before. A pad SDL takes over is not listed twice. On Windows 95 and 98
+nothing changes: controllers use DirectInput as in the original.
+
+## Multiplayer
+
+The game's three multiplayer choices are modem (dial-up), serial link (null-modem cable) and network,
+which is IPX only: the game has no internet (TCP/IP) play. Windows has had no IPX since Vista, so on
+Windows 11 the game setup screen offers one player and split screen only. A network setting saved on
+Windows 98 comes back as one player. On Windows 95 and 98 the choices are unchanged; network play
+with our DLL is untested there.
+
+## Linux, Proton and Steam Deck
+
+Should work, untested on a real Linux PC, under Proton or on a Steam Deck. The Windows 11 package was
+run in Wine 9.0 in our automated tests: menus, a night race in cockpit view, split screen and quitting
+all worked, at 1280x1024 and at the Steam Deck's 1280x800.
+
+- Install as for Windows 11, into a Wine prefix or, on a Steam Deck, add `NFS2SEA.EXE` as a non-Steam
+  game and choose Proton in its compatibility settings.
+- Graphics need Direct3D 11, which Wine provides through its own WineD3D or through DXVK (Proton's
+  default). Our tests used WineD3D.
+- At 1280x800 the 4:3 picture is 1066x800 with black bars at the sides.
+- Controllers: the Steam Deck's controls and pads under Steam Input appear as an Xbox-style gamepad,
+  which our SDL support should see as Gamepad 1.
+- The software version (`NFS2SEN.EXE`) does not run under Wine 9.0; this project does not change it.
 
 ## Settings and records not saving (manual installs)
 
@@ -98,7 +182,7 @@ change to all subfolders and files.
 ## Install on Windows 95 and 98
 
 1. Install the game from the disc as normal, choosing the 3dfx version.
-2. Download `ultnfs2se-v3.zip` from the release and copy `glide2x.dll` into the game folder (the
+2. Download `ultnfs2se-v4.zip` from the release and copy `glide2x.dll` into the game folder (the
    folder with `NFS2SEA.EXE`, by default `C:\Program Files\Electronic Arts\Need For Speed II SE`).
    The other files can go in too: they are only used on Windows 11, so the same folder then also
    works there.
@@ -155,23 +239,24 @@ before.
 
 ## Uninstall
 
-Delete our files from the game folder: `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `SDL3.dll`,
-`SDL3-LICENSE.txt`, `nfs2glide.ini`, and `ultnfs2se_exe.txt`, `nfs2g3dx.dll` and the `logs` and
-`screenshots` folders if present. (On Windows 11, deleting the whole game folder removes the game.)
+Delete our files from the game folder: `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `nfs2input.dll`,
+`SDL3.dll`, `SDL3-LICENSE.txt`, `gamecontrollerdb.txt`, `gamecontrollerdb-LICENSE.txt`, `nfs2glide.ini`,
+`README.md`, `LICENSE`, and `ultnfs2se_exe.txt`, `nfs2g3dx.dll` and the `logs` and `screenshots`
+folders if present. (On Windows 11, deleting the whole game folder removes the game.)
 The game is back to original. If you backed up a `glide2x.dll` before installing, put it back.
 
 ## Normal and debug builds
 
 Each release has two builds, each a zip of the same files:
 
-- **Normal** (`ultnfs2se-v3.zip`): for playing. Writes no logs. The only files it
+- **Normal** (`ultnfs2se-v4.zip`): for playing. Writes no logs. The only files it
   can write are `ultnfs2se_exe.txt` (see Unsupported exe, below), screenshots when you press Page Down (on
   Windows 11), and, on Windows 9x if Windows will not load the Glide driver from the System folder
   directly, `nfs2g3dx.dll`, a copy of that driver it then loads from the game folder instead.
-- **Debug** (`ultnfs2se-v3-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
+- **Debug** (`ultnfs2se-v4-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
   folder in the game folder: `ultnfs2se.log` and `dashlog.txt`, `ultnfs2se_crash.txt` if the game
-  crashes or ends itself unexpectedly, and on Windows 11 `nfs2glide.log` and `nfs2snd.log`. Skips the
-  intro movie. Delete the `logs` folder any time. The logs record your PC's set-up, including the
+  crashes or ends itself unexpectedly, and on Windows 11 `nfs2glide.log`, `nfs2snd.log` and
+  `nfs2input.log`. Skips the intro movie. Delete the `logs` folder any time. The logs record your PC's set-up, including the
   computer's name and the game folder's path: look them over before posting them anywhere.
 
 Use one or the other: the files have the same names, so copy only one build into the game folder.
@@ -189,12 +274,12 @@ game runs as normal. The message is not shown again for that exe (it is recorded
   and 98 it is meant for real 3dfx hardware with 3dfx's own drivers; on Windows 11 it brings its own
   wrapper.
 - **Split screen:** the cockpit is not available in two-player split screen.
-- **Windows 11, not yet:** Wine, Proton and Steam Deck, SDL controller support (Xbox
-  triggers), a settings menu. Network play on Windows 11 is untested.
+- **Windows 11, not yet:** a settings menu; force feedback for gamepads (wheels with force feedback
+  keep it through DirectInput); multiplayer other than split screen (see Multiplayer).
 - **Ferrari 355 speedometer in mph:** the dash keeps its km/h dial art with imperial units, as in the
   software version (the HUD speed reads mph correctly). The game never loads the disc's mph dash file.
 - **Ford Indigo:** its dash has no mirror of its own, so the cockpit view keeps the game's usual 3dfx
-  rear-view mirror box.
+  rear-view mirror box (see Differences from the software version).
 
 ## Differences from the software version
 
@@ -204,6 +289,7 @@ The cockpit follows the software version's art and behaviour. Deliberate differe
 |---|---|---|
 | Ferrari F50 rear-view mirror | The mirror view is 2 columns narrower than the glass, leaving a black sliver at the right tip | The glass is filled completely, the 15 left-tip pixels copying the view's edge pixel |
 | View distance after a night race | Stays at the shortest setting | Put back to your own setting |
+| Ford Indigo rear-view mirror in the cockpit | No mirror | The game's usual 3dfx mirror box; press F7 to turn it off, as for any car |
 
 Night driving uses the software version's night curve and colour. The 3dfx version fades each
 pixel by its own distance, where the software version shades each polygon by its average distance,
@@ -214,7 +300,7 @@ painted grey and brown.
 
 ## Building from source
 
-The DLLs are built from C++ (`glide2x.dll`) and C (`nfs2glide.dll`, `nfs2snd.dll`) with a pinned
+The DLLs are built from C++ (`glide2x.dll`) and C (`nfs2glide.dll`, `nfs2snd.dll`, `nfs2input.dll`) with a pinned
 MinGW-w64 toolchain on Ubuntu 24.04; see `build/BUILDING.md` in the
 [source repository](https://github.com/jayyanz/ultnfs2sepub/blob/main/build/BUILDING.md). The build is reproducible: the same source and toolchain
 give the same SHA-1 as the release files.
@@ -224,6 +310,9 @@ give the same SHA-1 as the release files.
 The Windows 11 wrapper and sound driver started from jayyanz's `ultnbalive98` project (CC0). The
 fix for the game's thread handling on Windows 11 follows the approach of NFSIISE by Błażej Szczygieł
 (github.com/zaps166/NFSIISE, MIT), reached independently and read for reference; no code was copied.
+The Release 4 Windows 11 fixes (lock keys, Alt+F4, fast mice) follow what SilentPatch NFS90s by Adrian
+Zdanowicz (github.com/CookiePLMonster/SilentPatchNFS90s, MIT) found; read for reference, no code
+copied.
 
 AI coded (Claude, by Anthropic), human directed (jayyanz), AI and human tested. The cockpit was first
 developed as assembly patches to a copy of the exe and checked in a CPU emulator, then ported to C++.
@@ -242,3 +331,7 @@ CC0 1.0 Universal (public domain dedication). See [`LICENSE`](LICENSE).
 
 `SDL3.dll` is SDL 3.2.26, SDL's own 32-bit release build (libsdl.org), unchanged, under the zlib
 licence, included as `SDL3-LICENSE.txt`.
+
+`gamecontrollerdb.txt` is the community controller database SDL_GameControllerDB
+(github.com/mdqinc/SDL_GameControllerDB), unchanged, under the zlib licence, included with its source
+and version as `gamecontrollerdb-LICENSE.txt`.

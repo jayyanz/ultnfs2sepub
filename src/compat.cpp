@@ -20,6 +20,28 @@
 // directly (TerminateProcess, same exit code), after all of the game's own work is done. A
 // backstop ends the process 10 s after the exit began if it is still running.
 //
+// Network: the game's multiplayer choices are modem (Windows TAPI), serial link (COM port) and
+// network, which is IPX only (Winsock AF_IPX; Windows 11 has no IPX). None is a modern protocol, so
+// the front end's "game type" choice ends after split screen; the connection screens cannot be
+// reached. The game's own settings load already starts with one player.
+//
+// Controllers: DirectInputCreateA goes to nfs2input.dll (SDL3 gamepads) when it is in the game
+// folder; otherwise the real DirectInput, as before.
+//
+// Keyboard and mouse (as SilentPatch NFS90s does for this game; our own code):
+// - Lock keys: at start-up the game sets Caps Lock, Num Lock and Scroll Lock with synthetic key
+//   presses (keybd_event), which on Windows NT change them for the whole PC. keybd_event does
+//   nothing here, so the lock keys stay as the player left them. The game reads keys by scan code,
+//   so their state does not affect it.
+// - Alt+F4: the game's key-down handler marks every key it translates as handled, so Windows never
+//   sees Alt+F4. Alt+F4 now ends the game at once, by the same direct exit as below.
+// - Menu stick: the menus move only when a stick is pushed at least half way; now 30%. They also
+//   read the stick only every 30 or 40 game ticks, losing quick pushes; now every frame, with a
+//   key-style repeat while held.
+// - Mouse: the game drops a whole batch of buffered mouse input when DirectInput reports that the
+//   buffer overflowed (a success code), which a high polling rate mouse causes every frame, so the
+//   menu pointer stutters or stops. Any success code is now accepted.
+//
 // Fix: the exe's GlobalMemoryStatus and GetDiskFreeSpaceA imports are answered with every amount
 // capped at 1 GB, enough for every check in the game and too small to overflow any sum or product
 // it makes. Supported exe only (fixed import slots, each checked to hold the expected function).
@@ -104,6 +126,33 @@ static HMODULE WINAPI hook_lla(LPCSTR name)
         }
     }
     return g_real_lla(name);
+}
+
+// Controllers: nfs2input.dll is loaded on the game's first DirectInputCreateA (on the game's thread,
+// outside DllMain), and the game gets its DirectInput, which adds the SDL gamepads.
+typedef HRESULT (WINAPI *DirectInputCreateA_fn)(HINSTANCE, DWORD, void **, void *);
+static DirectInputCreateA_fn g_real_dic;
+
+static HRESULT WINAPI hook_dic(HINSTANCE inst, DWORD ver, void **out, void *outer)
+{
+    static DirectInputCreateA_fn fn;
+    static int tried;
+    if (!tried) {
+        char path[MAX_PATH];
+        tried = 1;
+        if (GetModuleFileNameA(g_self, path, MAX_PATH - 16)) {
+            ult_dir_of(path);
+            lstrcatA(path, "nfs2input.dll");
+            if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+                HMODULE h = LoadLibraryA(path);
+                if (h) fn = (DirectInputCreateA_fn)GetProcAddress(h, "nfs2input_DirectInputCreateA");
+                ult_log("controllers: %s -> %s", path, fn ? "SDL gamepads" : "not loaded; DirectInput only");
+            } else {
+                ult_log("controllers: nfs2input.dll not in the game folder: DirectInput only");
+            }
+        }
+    }
+    return (fn ? fn : g_real_dic)(inst, ver, out, outer);
 }
 
 typedef BOOL (WINAPI *TerminateThread_fn)(HANDLE, DWORD);
@@ -267,6 +316,192 @@ static int hook_in(const char *dll, u32 slot, const char *name, void *fn, void *
 
 static int hook(u32 slot, const char *name, void *fn, void **real) { return hook_in("KERNEL32.DLL", slot, name, fn, real); }
 
+// ---- code patches (Windows NT only; each site checked first) ----
+static int code_matches(u32 va, const u8 *orig, u32 n)
+{
+    for (u32 i = 0; i < n; i++) if (((const volatile u8 *)va)[i] != orig[i]) return 0;
+    return 1;
+}
+
+static int write_code(u32 va, const u8 *bytes, u32 n)
+{
+    DWORD old;
+    if (!VirtualProtect((void *)va, n, PAGE_EXECUTE_READWRITE, &old)) return 0;
+    ult_memcpy((void *)va, bytes, n);
+    VirtualProtect((void *)va, n, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), (void *)va, n);
+    return 1;
+}
+
+static int write_call(u32 va, void (*fn)(void))
+{
+    u8 b[5] = { 0xe8 };
+    *(u32 *)(b + 1) = (u32)fn - (va + 5);
+    return write_code(va, b, 5);
+}
+
+// Lock keys: keybd_event does nothing.
+typedef VOID (WINAPI *keybd_event_fn)(BYTE, BYTE, DWORD, ULONG_PTR);
+static keybd_event_fn g_real_kbe;
+static VOID WINAPI hook_kbe(BYTE vk, BYTE, DWORD flags, ULONG_PTR)
+{
+#ifdef ULT_DEBUG
+    if (!(flags & 2)) ult_log("lock keys: the game's synthetic press of key %02x skipped", vk);   // key down only
+#else
+    (void)vk; (void)flags;
+#endif
+}
+
+// Alt+F4: the key-down handler's "handled" return (0x47fde3, "mov eax, 1") becomes a call here.
+// The scan code of the key is in [0x5613ac]; F4 is 0x3e.
+extern "C" u32 __attribute__((used)) ult_keydown_handled(void)
+{
+    typedef SHORT (WINAPI *GetKeyState_fn)(int);
+    static GetKeyState_fn gks;
+    if (!gks) gks = (GetKeyState_fn)GetProcAddress(GetModuleHandleA("USER32.DLL"), "GetKeyState");
+    if (GAME_U32(G_KEY_SCANCODE) == 0x3e && gks && gks(VK_MENU) < 0) {
+        ult_log("exit: Alt+F4");
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+        ult_dash_summary("quit with Alt+F4");
+#endif
+        ult_exit_process(0);
+    }
+    return 1;
+}
+extern "C" void ult_keydown_entry(void);
+__asm__(
+    ".intel_syntax noprefix\n"
+    ".globl _ult_keydown_entry\n"
+    "_ult_keydown_entry:\n"
+    "    push ecx\n"
+    "    push edx\n"
+    "    call _ult_keydown_handled\n"
+    "    pop  edx\n"
+    "    pop  ecx\n"
+    "    ret\n"
+    ".att_syntax\n");
+
+// Mouse: after GetDeviceData, "jne" to the error path becomes "js" (0x42065c), and the first
+// instruction of the read loop (0x42066d, "mov ebx, ecx; shl ebx, 4") becomes a call here, which
+// also clears eax (the loop index) and edx (the button flags), both holding the success code.
+extern "C" void ult_mouse_entry(void);
+__asm__(
+    ".intel_syntax noprefix\n"
+    ".globl _ult_mouse_entry\n"
+    "_ult_mouse_entry:\n"
+    "    mov  ebx, ecx\n"
+    "    shl  ebx, 4\n"
+    "    xor  eax, eax\n"
+    "    xor  edx, edx\n"
+    "    ret\n"
+    ".att_syntax\n");
+
+// Menu stick: the menus read the joystick only every 30 or 40 game ticks, losing quick pushes. Both
+// reads now call here: read every time, a new direction or button counts at once, a held direction
+// repeats (400 ms, then every 150 ms).
+#define MENU_REPEAT_FIRST_MS 400
+#define MENU_REPEAT_MS       150
+extern "C" u32 __attribute__((used)) ult_menu_stick(void)
+{
+    static u32 last, next;
+    u32 code;
+    __asm__ volatile("call *%1" : "=a"(code) : "r"(0x405a50u) : "memory", "cc");
+    DWORD now = GetTickCount();
+    if (!code) {
+#ifdef ULT_DEBUG
+        if (last) ult_log("menu stick: released");
+#endif
+        last = 0;
+        return 0;
+    }
+    if (code != last) {
+        last = code;
+        next = now + MENU_REPEAT_FIRST_MS;
+#ifdef ULT_DEBUG
+        ult_log("menu stick: %04x", code);
+#endif
+        return code;
+    }
+    bool arrow = code == 0x4800 || code == 0x5000 || code == 0x4b00 || code == 0x4d00;
+    if (arrow && (int)(now - next) >= 0) {
+        next = now + MENU_REPEAT_MS;
+#ifdef ULT_DEBUG
+        ult_log("menu stick: %04x (repeat)", code);
+#endif
+        return code;
+    }
+    return 0;
+}
+extern "C" void ult_menu_stick_entry(void);
+__asm__(
+    ".intel_syntax noprefix\n"
+    ".globl _ult_menu_stick_entry\n"
+    "_ult_menu_stick_entry:\n"
+    "    push ecx\n"
+    "    push edx\n"
+    "    call _ult_menu_stick\n"
+    "    pop  edx\n"
+    "    pop  ecx\n"
+    "    ret\n"
+    ".att_syntax\n");
+
+static int input_fixes(void)
+{
+    static const u8 altf4_orig[] = { 0xb8, 0x01, 0x00, 0x00, 0x00, 0x5f, 0x5e, 0x5b, 0xc2, 0x18, 0x00 };
+    static const u8 mouse_jne[]  = { 0x89, 0xc2, 0x85, 0xc0, 0x0f, 0x85, 0x80, 0x00, 0x00, 0x00 };
+    static const u8 mouse_loop[] = { 0x89, 0xcb, 0xc1, 0xe3, 0x04, 0x8b, 0x0c, 0x04 };
+    static const u8 js[1] = { 0x88 };
+    int n = 0;
+    if (code_matches(0x47fde3, altf4_orig, sizeof altf4_orig) && write_call(0x47fde3, ult_keydown_entry)) n++;
+    else ult_log("compat: key-down handler not as expected; Alt+F4 left as it was");
+    if (code_matches(0x420658, mouse_jne, sizeof mouse_jne) && code_matches(0x42066d, mouse_loop, sizeof mouse_loop)
+        && write_code(0x42065d, js, 1) && write_call(0x42066d, ult_mouse_entry)) n++;
+    else ult_log("compat: mouse read not as expected; left as it was");
+    {
+        // Menu stick: left/right (0x405abe, 0x405aca) and up/down (0x405af6, 0x405b02) need the axis,
+        // scaled 0..255, at 192 or more or 64 or less (half way); now 166 and 90 (30% each way).
+        static const u8 hi_orig[] = { 0x3d, 0xc0, 0x00, 0x00, 0x00, 0x7c, 0x05 };
+        static const u8 lo_orig[] = { 0x83, 0xf8, 0x40 };
+        static const u8 hi_new[1] = { 166 }, lo_new[1] = { 90 };
+        if (code_matches(0x405abe, hi_orig, sizeof hi_orig) && code_matches(0x405aca, lo_orig, sizeof lo_orig)
+            && code_matches(0x405af6, hi_orig, sizeof hi_orig) && code_matches(0x405b02, lo_orig, sizeof lo_orig)
+            && write_code(0x405abf, hi_new, 1) && write_code(0x405acc, lo_new, 1)
+            && write_code(0x405af7, hi_new, 1) && write_code(0x405b04, lo_new, 1)) n++;
+        else ult_log("compat: menu stick test not as expected; left as it was");
+    }
+    {
+        // The two menu joystick reads go through ult_menu_stick; each site is checked first.
+        static const u8 a_test[] = { 0x8b, 0x15, 0xc4, 0x15, 0x56, 0x00, 0x3b, 0x15, 0xb4, 0xff, 0x4c, 0x00, 0x7e, 0x12 };
+        static const u8 a_call[] = { 0xe8, 0x08, 0x01, 0x00, 0x00 };
+        static const u8 b_test[] = { 0xa1, 0xc4, 0x15, 0x56, 0x00, 0x3b, 0x05, 0xb4, 0xff, 0x4c, 0x00, 0x7e, 0x14 };
+        static const u8 b_call[] = { 0xe8, 0xa2, 0x00, 0x00, 0x00, 0x89, 0xc2 };
+        static const u8 a_jmp[] = { 0xeb, 0x19 };               // to 0x405948
+        static const u8 b_tail[] = { 0x89, 0xc2, 0xeb, 0x18 };  // mov edx, eax; to 0x4059b0
+        if (code_matches(0x405928, a_test, sizeof a_test) && code_matches(0x405943, a_call, sizeof a_call)
+            && code_matches(0x40598f, b_test, sizeof b_test) && code_matches(0x4059a9, b_call, sizeof b_call)
+            && write_call(0x405928, ult_menu_stick_entry) && write_code(0x40592d, a_jmp, sizeof a_jmp)
+            && write_call(0x40598f, ult_menu_stick_entry) && write_code(0x405994, b_tail, sizeof b_tail)) n++;
+        else ult_log("compat: menu joystick reads not as expected; left as they were");
+    }
+    if (hook_in("USER32.DLL", G_IAT_KEYBDEVENT, "keybd_event", (void *)hook_kbe, (void **)&g_real_kbe)) n++;
+    if (hook_in("DINPUT.DLL", G_IAT_DINPUTCREATE, "DirectInputCreateA", (void *)hook_dic, (void **)&g_real_dic)) n++;
+    return n;
+}
+
+// "Game type" choices: one player, split screen, modem, serial link, network (text ids 0x11 to 0x15).
+static int hide_network(void)
+{
+    static const unsigned short want[6] = { 0x11, 0x12, 0x13, 0x14, 0x15, 0 };
+    volatile unsigned short *t = (volatile unsigned short *)G_GAMETYPE_TEXTS;
+    for (int i = 0; i < 6; i++)
+        if (t[i] != want[i]) { ult_log("compat: game type choices not as expected; network options left in"); return 0; }
+    DWORD old;
+    if (!VirtualProtect((void *)&t[2], 2, PAGE_READWRITE, &old)) return 0;
+    t[2] = 0;
+    VirtualProtect((void *)&t[2], 2, old, &old);
+    return 1;
+}
+
 void ult_compat_apply(void)
 {
     static int done;
@@ -299,6 +534,8 @@ void ult_compat_apply(void)
     total++;
 #endif
     g_nt_exit = 1;
+    ult_log("compat: %d of 6 input fixes (Alt+F4 quits; lock keys left alone; mouse buffer overflow accepted; menu stick at 30%%; menu stick read every frame; SDL gamepads through nfs2input.dll)", input_fixes());
+    if (hide_network()) ult_log("compat: modem, serial link and network hidden from the game type choices (no IPX on Windows NT)");
 #ifdef ULT_DEBUG
     if (hook_in("USER32.DLL", G_IAT_POSTMESSAGE, "PostMessageA", (void *)hook_pma, (void **)&g_real_pma))
         ult_log("compat: PostMessageA hooked (debug log of messages 0x464 and 0x468)");

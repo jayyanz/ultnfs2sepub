@@ -15,7 +15,7 @@ body:
     attributes:
       label: Patch build
       description: Release or pre-release name, normal or debug build
-      placeholder: "v3 debug"
+      placeholder: "v4 debug"
     validations:
       required: true
   - type: input
@@ -29,6 +29,7 @@ body:
     id: windows
     attributes:
       label: Windows version
+      description: Or Linux distribution and Wine or Proton version, or Steam Deck and its Proton version
       placeholder: "Windows 11 24H2, or Windows 98 SE"
     validations:
       required: true
@@ -40,6 +41,14 @@ body:
       placeholder: "3dfx Voodoo3 3000 16 MB, 3dfx Glide driver 1.04, real hardware"
     validations:
       required: true
+  - type: input
+    id: controller
+    attributes:
+      label: Controller
+      description: Keyboard, or the gamepad, wheel or joystick used, and how it is connected (USB, Bluetooth, Steam Input)
+      placeholder: "Xbox Series controller, USB"
+    validations:
+      required: false
   - type: textarea
     id: what
     attributes:
@@ -61,4 +70,4 @@ body:
     id: logs
     attributes:
       label: Debug log or crash report
-      description: Attach the files in the game's `logs` folder (drag them here) - `ultnfs2se.log`, `dashlog.txt`, `ultnfs2se_crash.txt` if there is one, and on Windows 11 `nfs2glide.log` and `nfs2snd.log`
+      description: Attach the files in the game's `logs` folder (drag them here) - `ultnfs2se.log`, `dashlog.txt`, `ultnfs2se_crash.txt` if there is one, and on Windows 11 `nfs2glide.log`, `nfs2snd.log` and `nfs2input.log`

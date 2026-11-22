@@ -1,0 +1,3 @@
+LIBRARY nfs2input.dll
+EXPORTS
+    nfs2input_DirectInputCreateA = nfs2input_DirectInputCreateA@16 @1

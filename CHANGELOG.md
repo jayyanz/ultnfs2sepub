@@ -1,5 +1,36 @@
 # Changelog
 
+## v4 (Release 4): released 22 Nov 2026
+
+Windows 11 complete: SDL 3 gamepads, the remaining Windows 11 fixes, multiplayer choices that cannot
+work on Windows 11 hidden; Linux, Proton and Steam Deck should work (untested on real hardware). Full
+notes: [`docs/release-notes-v4.md`](docs/release-notes-v4.md).
+
+**Added**
+- Windows 11: `nfs2input.dll` (SDL 3): gamepads as two always-present DirectInput controllers,
+  Gamepad 1 and Gamepad 2; plug in or unplug at any time; separate trigger axes; one layout by
+  position on Xbox, PlayStation and Switch pads; the community controller database
+  `gamecontrollerdb.txt` (SDL_GameControllerDB, zlib). Wheels and other devices keep DirectInput.
+- Windows 11: Alt+F4 quits.
+- Debug build: `nfs2input.log`; input fixes, hidden multiplayer choices, skipped lock key presses
+  and Alt+F4 in `ultnfs2se.log`.
+- README: Controllers; Multiplayer; Linux, Proton and Steam Deck; SmartScreen and antivirus; the
+  Ford Indigo mirror in the differences table.
+- Windows 11, gamepads: Start pauses the race; the D-pad moves round the menus; the menus answer
+  a 30% stick push, every frame, with a key-style repeat.
+
+**Changed**
+- Windows 11: modem, serial link and network are no longer offered (IPX only, no IPX on Windows 11).
+
+**Fixed (original game, Windows 11)**
+- Alt+F4 ignored; lock keys changed for the whole PC at start-up; menu mouse stutter with 1000 Hz
+  mice; menus reading the stick only about twice a second and needing it half way; quit on
+  controller disconnect and no hot-plugging (gamepads); Xbox triggers on one shared axis
+  (gamepads).
+
+**Fixed (ours, debug build)**
+- Glide call counts no longer wrap after about 10 hours; the in-race quit label window is 5 s.
+
 ## v3 (Release 3): released 10 Nov 2026
 
 Night driving from the software version in the 3dfx version, on Windows 95 and 98 and on Windows 11.

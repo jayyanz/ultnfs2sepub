@@ -37,6 +37,7 @@ install.win
 *.def
 !src/nfs2snd/nfs2snd.def
 !src/nfs2glide/nfs2glide.def
+!src/nfs2input/nfs2input.def
 # logs, crash reports, test output
 *.log
 dashlog.txt

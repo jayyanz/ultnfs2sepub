@@ -903,8 +903,10 @@ static const char *const s_cars[] = { "McLaren F1", "Ferrari F50", "Ferrari 355"
     "Ford Indigo", "Ford Mustang Mach III", "Jaguar XJ220", "Lotus GT1", "Lotus Esprit V8",
     "Italdesign Nazca C2", "Italdesign Cala", "Isdera Commendatore 112i" };
 static u32 s_races, s_track_seen, s_car_seen, s_mirrored_races, s_reverse_races, s_split_races, s_in_race;
-// Quitting from the in-race menu frees the race (dash unload) a few milliseconds before the game
-// exits; from the main menu, the last race ended long before.
+// Quitting from the in-race menu frees the race (dash unload) shortly before the game exits (about
+// 1 s on Windows 11, nearer 2 s on a slow Windows 98 machine); from the main menu, the last race
+// ended well before (the menus load and the quit is confirmed first).
+#define INRACE_QUIT_MS 5000
 static DWORD s_unload_tick; static int s_unloaded;
 
 static void race_log(void)
@@ -957,7 +959,7 @@ extern "C" void ult_dash_summary(const char *ended)
     names_of(s_car_seen, s_cars, 12, cars, sizeof cars);
     ult_log("session summary: %lu race(s) (%lu reverse, %lu mirrored, %lu split screen); %s", (unsigned long)s_races,
             (unsigned long)s_reverse_races, (unsigned long)s_mirrored_races, (unsigned long)s_split_races,
-            ended ? ended : (s_in_race || (s_unloaded && GetTickCount() - s_unload_tick < 2000))
+            ended ? ended : (s_in_race || (s_unloaded && GetTickCount() - s_unload_tick < INRACE_QUIT_MS))
                     ? "quit during a race (in-race menu)" : "quit from the front end (main menu)");
     ult_log("session summary: tracks: %s", tracks);
     ult_log("session summary: cars: %s", cars);
