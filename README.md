@@ -1,4 +1,4 @@
-# ultnfs2se: cockpit view, night driving and Windows 11 support for Need for Speed II SE (3dfx)
+# ultnfs2se: cockpit view, night driving, widescreen and Windows 11 support for Need for Speed II SE (3dfx)
 
 Need for Speed II Special Edition (1997) shipped with two versions of the game: a software-rendered
 one (`NFS2SEN.EXE`) with a full cockpit view, and a 3dfx Glide one (`NFS2SEA.EXE`) without it. This
@@ -6,7 +6,7 @@ project brings the software version's cockpit to the 3dfx version: the dashboard
 working needles, gear readout, digital dash and the rear-view mirror in the dash glass, for every car.
 It also brings the software version's hidden night driving (hold N while a race loads), and runs the
 3dfx version on Windows 11, with no 3dfx card, through its own Glide wrapper, with modern gamepads
-(separate triggers, plug in at any time, rumble).
+(separate triggers, plug in at any time, rumble) and widescreen races on any wide screen.
 
 The game is long out of sale and depends on car manufacturer licences, so a re-release is unlikely. This
 project is about preservation: keeping the best version of the game playable on the hardware it was made for.
@@ -28,7 +28,13 @@ One package works on both platforms: our `glide2x.dll` checks which Windows it i
 
 ### Windows 95 and 98
 
-- Windows 95 or 98 (tested on Windows 98 SE).
+**v6 is not tested on Windows 95 and 98.** Its new features (widescreen) are for Windows 11 only, and
+on Windows 95 and 98 the game should run as with v4.1, but no Windows 98 test was run for this
+release. If you have any problem with v6 on Windows 95 or 98, go back to
+[v4.1](https://github.com/jayyanz/ultnfs2sepub/releases/tag/v4.1), the last release tested there:
+copy its `glide2x.dll` over ours.
+
+- Windows 95 or 98 (v4.1 tested on Windows 98 SE).
 - Need for Speed II SE installed from the original disc, with the 3dfx version's exe:
   `NFS2SEA.EXE`, 975,360 bytes, SHA-1 `b71687d01966171bcdd5d653a9beaaf028fc1e2d` (the version on the
   SE disc). Any other exe runs as normal, without the cockpit (see below).
@@ -50,7 +56,9 @@ EA's 1997 installer is not used on Windows 11: you copy the game from your own d
 else is needed (no registry entries, no disc in the drive afterwards).
 
 1. Make a game folder, for example `C:\Games\Need for Speed II SE`. Avoid `C:\Program Files`: Windows
-   protects it and quietly redirects a 1997 program's saves (and our debug logs) somewhere else.
+   protects it and quietly redirects a 1997 program's saves (and our debug logs) somewhere else. Use a
+   local drive: from a network drive each race takes much longer to load, as the game reads and
+   writes its files in thousands of small pieces.
 2. From the root of your Need for Speed II SE disc, copy these into the game folder:
    - the `FEDATA` and `GAMEDATA` folders (about 550 MB);
    - the files `NFS2SEA.EXE`, `EACSND.DLL` and `DSETUP.DLL`;
@@ -61,7 +69,7 @@ else is needed (no registry entries, no disc in the drive afterwards).
 
        attrib -r "C:\Games\Need for Speed II SE\*" /s /d
 
-4. Download `ultnfs2se-v4.1.zip` from the release and copy everything in it into the game folder:
+4. Download `ultnfs2se-v6.zip` from the release and copy everything in it into the game folder:
    `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `nfs2input.dll`, `SDL3.dll`, `SDL3-LICENSE.txt`,
    `gamecontrollerdb.txt`, `gamecontrollerdb-LICENSE.txt`, `nfs2glide.ini`, and this `README.md` and
    `LICENSE`. Leave EA's `EACSND.DLL` where it is.
@@ -71,10 +79,12 @@ else is needed (no registry entries, no disc in the drive afterwards).
 A game folder already installed on Windows 95 or 98 can also be copied to the Windows 11 PC instead of
 steps 1 to 3 (copy the disc's `FEDATA` and `GAMEDATA` into it too, as in Playing without the disc).
 
-The game opens borderless full screen at the 4:3 size of your desktop (1440x1080 on a 1920x1080
-screen), with vsync. To play in a window instead, set `Windowed=1` in `nfs2glide.ini` (its size is
-`Width` and `Height`), or press Alt+Enter at any time; `VSync=0` turns vsync off. **Page Down** saves a
-screenshot as a PNG in a `screenshots` folder in the game folder. The game runs at most 60 frames a second either way,
+The game opens borderless full screen on your desktop, with vsync. Races fill a wide screen (see
+Widescreen, below); menus and loading screens are 4:3 with black side bars. To play in a window
+instead, set `Windowed=1` in `nfs2glide.ini`, or press Alt+Enter at any time. The window keeps its
+set size: `Width` and `Height` when the game starts with `Windowed=1`, otherwise 1280x960 (4:3). For
+wide races in a window, start with `Windowed=1` and a wide size such as 1600x900. `VSync=0` turns vsync off. **Page Down** saves a screenshot as a PNG
+in a `screenshots` folder in the game folder. The game runs at most 60 frames a second either way,
 as on a 3dfx card.
 
 Windows Defender, SmartScreen and other antivirus: the files are not signed. Microsoft Defender found
@@ -92,6 +102,35 @@ Also on Windows 11 only:
 - **The mouse in the menus** should no longer stutter or stop with a fast (1000 Hz) gaming mouse
   (fixed from the game's code; not tested with such a mouse).
 - **Modem, serial link and network play are not offered** (see Multiplayer, below).
+
+## Widescreen (Windows 11)
+
+On a screen or window wider than 4:3, races fill the whole width. They are drawn Hor+: the middle of
+the picture is the original 4:3 view, with more of the world to each side, so nothing is stretched
+or cut off. Any shape works: 16:10, 16:9, 21:9, 32:9 and anything in between. Every camera view,
+split screen, replays and the pause screen behind the menu are wide; menus, loading screens and the
+movies stay 4:3 with black side bars. The settings are in `nfs2glide.ini`:
+
+- **`Widescreen=0`**: the original 4:3 picture with black side bars, as in v4.1.
+- **`HudScale`**: the size of the race display (the top bar, the record box and the map). 1.0 is
+  the original size, 0.75 smaller, 1.25 larger (0.25 to 2.0; a value outside that range gives
+  1.0). On a wide screen the top bar runs
+  across the whole width (its timer, position and lap boxes widen; the text keeps its shape) and the
+  record box and map sit in the bottom corners.
+- **`CockpitView`**: `cropped` (the default) draws the dash across the whole width, at its own
+  shape; being wider than the screen it is also taller, so it is cropped at the top and bottom (the
+  horizon stays at its original height).
+  `4:3` draws the cockpit view 4:3 with black side bars, as the original; the other camera views
+  stay wide.
+- **`MirrorBelowHud`**: on a wide screen the cockpit's rear-view mirror can sit above or under the
+  top bar.
+  `1` (the default) moves it down clear of the bar for the cars and screen shapes where that is
+  needed (chosen car by car); `0` leaves every mirror where the cockpit art has it. The Ford
+  Mustang's mirror is part of its pillar art and stays put; at 21:9 and wider, where it is hidden,
+  the game's usual 3dfx mirror box is shown instead.
+
+The cockpit's rear-view mirror is drawn at your screen's own resolution, in widescreen and in 4:3.
+On Windows 95 and 98, with a real 3dfx card, the picture stays 4:3.
 
 ## Controllers
 
@@ -187,7 +226,7 @@ all worked, at 1280x1024 and at the Steam Deck's 1280x800.
   game and choose Proton in its compatibility settings.
 - Graphics need Direct3D 11, which Wine provides through its own WineD3D or through DXVK (Proton's
   default). Our tests used WineD3D.
-- At 1280x800 the 4:3 picture is 1066x800 with black bars at the sides.
+- At 1280x800 races fill the screen; menus are 1066x800 with black bars at the sides.
 - Controllers: the Steam Deck's controls and pads under Steam Input appear as an Xbox-style gamepad,
   which our SDL support should see as Gamepad 1.
 - The software version (`NFS2SEN.EXE`) does not run under Wine 9.0; this project does not change it.
@@ -212,11 +251,14 @@ change to all subfolders and files.
 ## Install on Windows 95 and 98
 
 1. Install the game from the disc as normal, choosing the 3dfx version.
-2. Download `ultnfs2se-v4.1.zip` from the release and copy `glide2x.dll` into the game folder (the
+2. Download `ultnfs2se-v6.zip` from the release and copy `glide2x.dll` into the game folder (the
    folder with `NFS2SEA.EXE`, by default `C:\Program Files\Electronic Arts\Need For Speed II SE`).
    The other files can go in too: they are only used on Windows 11, so the same folder then also
    works there.
 3. Start the 3dfx version of the game (`NFS2SEA.EXE`). In a race, press **C** to change the camera view: the cockpit view is now one of the views.
+
+v6 is not tested on Windows 95 and 98 (see Requirements): if you have any problem, use v4.1's
+`glide2x.dll` instead.
 
 On Windows 95 and 98 our `glide2x.dll` passes every Glide call through to your card's own Glide
 driver in the Windows System folder and adds the cockpit (and the no-disc changes below) in memory,
@@ -279,11 +321,11 @@ The game is back to original. If you backed up a `glide2x.dll` before installing
 
 Each release has two builds, each a zip of the same files:
 
-- **Normal** (`ultnfs2se-v4.1.zip`): for playing. Writes no logs. The only files it
+- **Normal** (`ultnfs2se-v6.zip`): for playing. Writes no logs. The only files it
   can write are `ultnfs2se_exe.txt` (see Unsupported exe, below), screenshots when you press Page Down (on
   Windows 11), and, on Windows 9x if Windows will not load the Glide driver from the System folder
   directly, `nfs2g3dx.dll`, a copy of that driver it then loads from the game folder instead.
-- **Debug** (`ultnfs2se-v4.1-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
+- **Debug** (`ultnfs2se-v6-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
   folder in the game folder: `ultnfs2se.log` and `dashlog.txt`, `ultnfs2se_crash.txt` if the game
   crashes or ends itself unexpectedly, and on Windows 11 `nfs2glide.log`, `nfs2snd.log` and
   `nfs2input.log`. Skips the intro movie. Delete the `logs` folder any time. The logs record your PC's set-up, including the
@@ -304,6 +346,16 @@ game runs as normal. The message is not shown again for that exe (it is recorded
   and 98 it is meant for real 3dfx hardware with 3dfx's own drivers; on Windows 11 it brings its own
   wrapper.
 - **Split screen:** the cockpit is not available in two-player split screen.
+- **Widescreen:** on very wide screens (32:9) road lines and pieces of track at the far left and
+  right appear a little late, most visibly into hairpins: the game only draws what a 4:3 view needs
+  at that distance. To be dealt with in a later release (draw distance).
+- **Widescreen:** the cockpit mirror's place is set when a race loads; after changing the window's
+  shape in a race (Alt+Enter), it is right again from the next race. Tested on a 16:9 screen, with
+  the other shapes shown letterboxed or pillarboxed by a test key; not on a real 16:10, 21:9 or 32:9
+  monitor.
+- **Slow race loading from a network drive:** the game copies the track's music to `temp.mus` and
+  reads its files in small pieces each time a race loads; on a network drive that can take a minute.
+  Install the game on a local drive.
 - **Windows 11, not yet:** a settings menu; rumble for each player's own car in split screen, for
   skidding tyres and in the triggers; multiplayer other than split screen (see Multiplayer).
 - **Ferrari 355 speedometer in mph:** the dash keeps its km/h dial art with imperial units, as in the

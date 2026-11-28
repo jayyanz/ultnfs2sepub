@@ -196,11 +196,29 @@ typedef struct TexEntry {
     int valid;
 } TexEntry;
 
+/* HUD placement (layers 2 to 4): a piece of the HUD keeps its 640x480 layout around an anchor;
+ * hud_map_x/y give where a 640x480 point goes (Glide units of the render target) */
+typedef struct { float ax, ay; int edge; int bar; float shift, base; } HudAnchor;   /* base: top of the player's half (split screen) */
+/* edge: 0 centred (the 4:3 box), -1 left, 1 right, 2 the top bar (across the whole width; bar 1 a panel,
+ * stretched with its box, bar 2 a picture or text, moved with its box by shift), 3 under the bar's right
+ * end (the mirror box) */
+float hud_map_x(const HudAnchor *a, float x);
+float hud_map_y(const HudAnchor *a, float y);
+void hud_anchor_for(float cx, float cy, HudAnchor *a);
+
 typedef struct {
     /* config */
     int cfg_width, cfg_height, cfg_windowed, cfg_vsync, cfg_linear, cfg_cull_invert;
     int cfg_fps_limit, cfg_log, cfg_dump_frame, cfg_menu_linear, cfg_fog;
     int cfg_hud_clamp;      /* HUD pictures sampled inside their own rectangle (hud_clamp in gl_api.c) */
+    int cfg_wide;           /* Widescreen=1 (default): Hor+ on screens and windows wider than 4:3 */
+    float cfg_hud_scale;    /* HudScale (default 1.0): size of the HUD, each piece towards its own anchor */
+    int cfg_ck43;           /* CockpitView=4:3: the cockpit view drawn 4:3 in the centred box (other views wide);
+                             * cropped (the default): across the whole width, the dash cropped at the bottom */
+    int cfg_mirror_drop;    /* MirrorBelowHud (default 1): cockpit mirror placed per car below the top bar when wide; 0: as the art */
+    int cfg_ck_raise;       /* CockpitRaise (percent, default 100): eye position in the widescreen cockpit. 0: the
+                             * art from the screen top (it drops down); 100: raised until its horizon is at the
+                             * 4:3 height (more dash shown, the top cut off). The view's horizon moves with it */
     int sync_interval, own_pacing;         /* vsync interval per game frame; own 60 fps pacing on */
     float cfg_gamma;
 
@@ -208,9 +226,28 @@ typedef struct {
     HWND hwnd;
     int open;
     int out_w, out_h;               /* swap chain size */
-    int rt_w, rt_h;                 /* internal render target size (4:3) */
-    int view_x, view_y, view_w, view_h;
+    int rt_w, rt_h;                 /* internal render target size (4:3, or the output's own shape when wide) */
+    int view_x, view_y, view_w, view_h;   /* the 4:3 picture on the output */
     float sx, sy;                   /* Glide pixels -> RT pixels */
+    /* Widescreen (Hor+). wide: the render target has the output's shape, wider than 4:3. The main 3D
+     * view (layer 1, told by our glide2x.dll) fills its whole width; everything else is drawn in the
+     * centred 4:3 box: box_x, box_w in render pixels, or in Glide x units x' = box_off + x * box_k. */
+    int wide, box_x, box_w;
+    float box_k, box_off;
+    int sprite;                     /* glide2x.dll is drawing one of the game's screen quads (weather) */
+    int f43;                        /* this frame is the 4:3 cockpit view (CockpitView=4:3): everything in the 4:3 box */
+    int view_3d;                    /* a triangle in depth has been drawn in the current main view */
+    int layer;                      /* told by glide2x.dll: 0 menus and other 2D (in the box), 1 the main 3D view
+                                     * (full width), 2 mirror view, 3 HUD, 4 map (anchored, HudScale), 5 the
+                                     * cockpit (dash, wheel, needles, its mirror): uniform, the 640 units across
+                                     * the whole width, so y' = ck_oy + y * ck_s (the lower part runs off the bottom) */
+    float ck_s, ck_oy;              /* cockpit drop-down: scale (1 / box_k) and offset in Glide y units */
+    int hud_split;                  /* split screen: each player's HUD is placed within their half (y 0..240, 240..480) */
+    int ck_frame;                   /* this frame has the dropped-down cockpit (set with ck_main, cleared at swap) */
+    int ck_main;                    /* the main view is drawn behind the dropped-down cockpit: its clip window
+                                     * (the game's cockpit window) is placed like the art */
+    int shadow_ck[2];               /* the LFB shadow was last read back through the cockpit mapping */
+    int frame_wide, shown_wide;     /* the main view was drawn in the frame being built / last shown */
 
     /* Glide state */
     int render_buffer;              /* 0 front, 1 back */
@@ -252,6 +289,14 @@ typedef struct {
 } GState;
 
 extern GState G;
+/* HUD anchoring runs only in widescreen or with a HudScale other than 1, so the 4:3 picture keeps
+   the exact v4.1 path */
+static inline int hud_wide(void) { return G.wide && !G.f43; }   /* the HUD laid out across a wide picture */
+static inline int hud_active(void) { return G.layer >= 2 && G.layer <= 4 && (hud_wide() || G.cfg_hud_scale != 1.0f); }
+static inline int ck_active(void) { return G.layer == 5 && G.wide; }
+/* LFB copies (the cockpit mirror) go through the cockpit mapping while the drop-down is on: the game saves the
+ * forward view under the mirror between views (layer 0), so any LFB copy outside the HUD in such a frame */
+static inline int lfb_ck(void) { return G.wide && (G.layer == 5 || (G.ck_frame && G.layer <= 1)); }
 extern CRITICAL_SECTION g_lock;
 
 /* logging */
@@ -273,6 +318,10 @@ void d3d_swap(int interval);
 void d3d_present_front_if_needed(int force);
 void d3d_lfb_sync_to_shadow(int buf);                /* GPU -> shadow */
 void d3d_lfb_upload(int buf, int x, int y, int w, int h); /* shadow -> GPU */
+int  d3d_mirror_mask(int x, int y, int w, int h, const unsigned char *m, int src_x); /* native mirror */
+int  d3d_mirror_save(void);
+int  d3d_mirror_restore(void);
+void d3d_mirror_release(void);
 TexEntry *d3d_tex_get(int tmu, FxU32 addr, const GrTexInfo *info);
 void d3d_tex_invalidate(int tmu, FxU32 addr, FxU32 size);
 int  d3d_palette_row(const FxU32 *pal);

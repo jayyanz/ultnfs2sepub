@@ -113,6 +113,7 @@ def dll_build(original_exe, dll_path, api_extra=None):
         'GetModuleFileNameA': (12, lambda h, buf, n: (e.uc.mem_write(buf, b'C:\\GAME\\X\0'), 9)[1]),
         'GetEnvironmentVariableA': (12, lambda *a: 0), 'SetEnvironmentVariableA': (8, lambda *a: 1),
         'GetTickCount': (0, lambda: 0), 'GetVersion': (0, lambda: 0x80000a04),
+        'GetModuleHandleA': (4, lambda name: 0),   # no nfs2glide.dll here: the 3dfx paths, as on Windows 98
     }
     api.update(api_extra or {})
     for imp in pe.DIRECTORY_ENTRY_IMPORT:

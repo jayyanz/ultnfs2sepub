@@ -39,7 +39,7 @@ static ID3D11DepthStencilView *ds_dsv;
 static int front_idx;                  /* which rt_* is the Glide front buffer */
 
 static ID3D11VertexShader *vs_main, *vs_full;
-static ID3D11PixelShader *ps_main, *ps_clear, *ps_lfb, *ps_readback, *ps_present, *ps_overlay;
+static ID3D11PixelShader *ps_main, *ps_clear, *ps_lfb, *ps_readback, *ps_present, *ps_overlay, *ps_mirror;
 static ID3D11InputLayout *layout;
 static ID3D11Buffer *vb, *cb_main, *cb_util;
 static ID3D11RasterizerState *rs;
@@ -139,6 +139,7 @@ static int create_shaders(void)
     UTIL("ps_readback", "ps_4_0", Pixel, &ps_readback);
     UTIL("ps_present", "ps_4_0", Pixel, &ps_present);
     UTIL("ps_overlay", "ps_4_0", Pixel, &ps_overlay);
+    UTIL("ps_mirror", "ps_4_0", Pixel, &ps_mirror);
 #undef UTIL
     if (!layout) glog("ERROR: input layout not created");
     return vs_main && ps_main && layout && vs_full && ps_clear && ps_lfb && ps_readback && ps_present;
@@ -233,25 +234,110 @@ static void fit43(int w, int h, int *ow, int *oh)
 }
 
 /* where the 4:3 image goes inside the current output (pillarbox/letterbox) */
+static void picture_area(int ow, int oh, int *x, int *y, int *w, int *h);
 static void compute_view(void)
 {
-    fit43(G.out_w, G.out_h, &G.view_w, &G.view_h);
-    G.view_x = (G.out_w - G.view_w) / 2;
-    G.view_y = (G.out_h - G.view_h) / 2;
+    int px, py, pw, ph;
+    picture_area(G.out_w, G.out_h, &px, &py, &pw, &ph);
+    fit43(pw, ph, &G.view_w, &G.view_h);
+    G.view_x = px + (pw - G.view_w) / 2;
+    G.view_y = py + (ph - G.view_h) / 2;
 }
 
-/* internal render size: Width/Height from the ini (made 4:3), else the 4:3 part of the window */
+/* internal render size: the 4:3 part of the client area as it is now (Width x Height in a window).
+ * Widescreen (on by default): an output wider than 4:3 is rendered at its own size and shape. */
+/* Debug builds, for testing (jayyanz, 26 Nov 2026): Page Up steps the picture through screen shapes
+ * without restarting: the window's own, then 16:10, 16:9, 21:9, 32:9 and 4:3, each drawn as large as
+ * fits in the window with black bars round it. Normal builds always use the window's own shape. */
+static const int test_asp[][2] = { { 0, 0 }, { 16, 10 }, { 16, 9 }, { 64, 27 }, { 32, 9 }, { 4, 3 } };   /* 21:9 as 2560x1080 */
+#if NFS2_DEBUG
+static const char *const test_asp_name[] = { "the window's own", "16:10", "16:9", "21:9", "32:9", "4:3" };
+#endif
+static int test_asp_i;
+
+/* the area of the output the picture uses: all of it, or the test shape centred in it */
+static void picture_area(int ow, int oh, int *x, int *y, int *w, int *h)
+{
+    int an = test_asp[test_asp_i][0], ad = test_asp[test_asp_i][1];
+    *x = 0; *y = 0; *w = ow; *h = oh;
+    if (!an) return;
+    if ((long long)ow * ad > (long long)oh * an) { *w = (int)(((long long)oh * an + ad / 2) / ad); *x = (ow - *w) / 2; }
+    else { *h = (int)(((long long)ow * ad + an / 2) / an); *y = (oh - *h) / 2; }
+}
+
 static void compute_layout(void)
 {
-    if (G.cfg_width > 0 && G.cfg_height > 0) fit43(G.cfg_width, G.cfg_height, &G.rt_w, &G.rt_h);
-    else fit43(G.out_w, G.out_h, &G.rt_w, &G.rt_h);
-    if (G.rt_w < FB_W) { G.rt_w = FB_W; G.rt_h = FB_H; }
+    int px, py, pw, ph;
+    int w, h;
+    picture_area(G.out_w, G.out_h, &px, &py, &pw, &ph);
+    w = pw; h = ph;     /* the client area as it is now (Width x Height in a window), so Alt+Enter re-lays it out */
+    G.wide = G.cfg_wide && w * 3 > h * 4 && h >= FB_H;
+    if (G.wide) { G.rt_w = w; G.rt_h = h; }
+    else {
+        fit43(w, h, &G.rt_w, &G.rt_h);
+        if (G.rt_w < FB_W) { G.rt_w = FB_W; G.rt_h = FB_H; }
+    }
     G.sx = (float)G.rt_w / FB_W;
     G.sy = (float)G.rt_h / FB_H;
+    G.box_w = G.wide ? G.rt_h * 4 / 3 : G.rt_w;
+    G.box_x = (G.rt_w - G.box_w) / 2;
+    G.box_k = (float)G.box_w / G.rt_w;
+    G.box_off = G.box_x / G.sx;
+    G.ck_s = G.wide ? 1.0f / G.box_k : 1.0f;
+    /* CockpitRaise: up to the art's horizon (y 200, the cockpit view centre) at its 4:3 height */
+    G.ck_oy = -(float)G.cfg_ck_raise / 100.0f * 200.0f * (G.ck_s - 1.0f);
     compute_view();
 }
 
+/* Glide x (pixels of the 640 wide screen) -> render pixels, for clip windows and LFB rectangles:
+ * in the main view across the whole width, otherwise in the centred 4:3 box */
+static float rx(int x, int boxed)
+{
+    return boxed && G.wide ? G.box_x + x * (float)G.box_w / FB_W : x * G.sx;
+}
+
+/* the current clip window in render pixels, for the current layer (main view: whole width; HUD, map
+ * and mirror: anchored and sized as their pictures are; anything else: the 4:3 box) */
+static void clip_rect(D3D11_RECT *r)
+{
+    int full = G.clip[0] <= 0 && G.clip[1] <= 0 && G.clip[2] >= FB_W && G.clip[3] >= FB_H;
+    if (hud_active() && full) {         /* HUD pieces may sit outside the 4:3 box (corners) */
+        r->left = 0; r->top = 0; r->right = G.rt_w; r->bottom = G.rt_h;
+        return;
+    }
+    if (ck_active() || (G.layer == 1 && G.ck_main && G.wide)) {   /* cockpit (or the view behind it): dropped down */
+        float t = (G.ck_oy + G.clip[1] * G.ck_s) * G.sy, b = (G.ck_oy + G.clip[3] * G.ck_s) * G.sy;
+        r->left = (LONG)floorf(rx(G.clip[0], 0) + 0.5f);
+        r->right = (LONG)floorf(rx(G.clip[2], 0) + 0.5f);
+        r->top = (LONG)floorf(t + 0.5f); r->bottom = (LONG)floorf(b + 0.5f);
+        if (r->top < 0) r->top = 0;
+        if (r->bottom > G.rt_h) r->bottom = G.rt_h;
+        if (r->bottom < r->top) r->bottom = r->top;
+        return;
+    }
+    if (hud_active() && G.clip[0] <= 0 && G.clip[2] >= FB_W) {   /* a full-width band (a player's half) */
+        r->left = 0; r->right = G.rt_w;
+        r->top = (LONG)floorf(G.clip[1] * G.sy + 0.5f); r->bottom = (LONG)floorf(G.clip[3] * G.sy + 0.5f);
+        return;
+    }
+    if (hud_active()) {
+        HudAnchor a;
+        hud_anchor_for((G.clip[0] + G.clip[2]) * 0.5f, (G.clip[1] + G.clip[3]) * 0.5f, &a);
+        r->left = (LONG)floorf(hud_map_x(&a, (float)G.clip[0]) * G.sx + 0.5f);
+        r->right = (LONG)floorf(hud_map_x(&a, (float)G.clip[2]) * G.sx + 0.5f);
+        r->top = (LONG)floorf(hud_map_y(&a, (float)G.clip[1]) * G.sy + 0.5f);
+        r->bottom = (LONG)floorf(hud_map_y(&a, (float)G.clip[3]) * G.sy + 0.5f);
+        return;
+    }
+    r->left = (LONG)floorf(rx(G.clip[0], G.layer != 1) + 0.5f);
+    r->top = (LONG)floorf(G.clip[1] * G.sy + 0.5f);
+    r->right = (LONG)floorf(rx(G.clip[2], G.layer != 1) + 0.5f);
+    r->bottom = (LONG)floorf(G.clip[3] * G.sy + 0.5f);
+}
+
 /* follow the window's real client size (the game or the window manager may resize it) */
+static void resize_targets(void);
+
 static void track_client_size(void)
 {
     RECT r;
@@ -270,6 +356,7 @@ static void track_client_size(void)
     IDXGISwapChain_GetBuffer(sc, 0, &IID_ID3D11Texture2D, (void **)&bb_tex);
     ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)bb_tex, NULL, &bb_rtv);
     compute_view();
+    if (G.cfg_wide) resize_targets();   /* widescreen: the render target follows the window's shape */
     glog("window is now %dx%d, image %dx%d at %d,%d", G.out_w, G.out_h, G.view_w, G.view_h, G.view_x, G.view_y);
 }
 
@@ -405,6 +492,8 @@ int d3d_open(HWND hwnd)
     ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)bb_tex, NULL, &bb_rtv);
     glog("output %dx%d (%s), 3D rendered at %dx%d, image at %d,%d", G.out_w, G.out_h,
          G.cfg_windowed ? "window" : "borderless full screen", G.rt_w, G.rt_h, G.view_x, G.view_y);
+    if (G.wide) glog("widescreen: races Hor+ across %dx%d; menus and 2D in the 4:3 box %d wide at %d", G.rt_w, G.rt_h, G.box_w, G.box_x);
+    else glog("widescreen: %s", G.cfg_wide ? "on, but the output is not wider than 4:3" : "off (Widescreen=0)");
 
     if (!create_shaders()) { d3d_close(); return 0; }
     create_resources();
@@ -420,6 +509,39 @@ int d3d_open(HWND hwnd)
     G.last_swap_ms = G.last_present_ms = gnow_ms();
     front_flush_start();
     return 1;
+}
+
+/* Widescreen: when the window changes shape (Alt+Enter, resizing), the render target takes the new
+ * shape. The game redraws its next frame into it; a picture held only on the GPU is lost, so each
+ * buffer gets its CPU copy back when that copy is current (menus drawn through the LFB). */
+static void resize_targets(void)
+{
+    int ow = G.rt_w, oh = G.rt_h, i;
+    static const float black[4] = { 0, 0, 0, 1 };
+    compute_layout();
+    if (G.rt_w == ow && G.rt_h == oh) return;
+    d3d_flush();
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, NULL, NULL);
+    for (i = 0; i < 2; i++) { REL(rt_rtv[i]); REL(rt_srv[i]); REL(rt_tex[i]); }
+    REL(ds_dsv); REL(ds_tex);
+    for (i = 0; i < 2; i++)
+        make_tex2d(G.rt_w, G.rt_h, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
+                   D3D11_USAGE_DEFAULT, 0, &rt_tex[i], &rt_srv[i], &rt_rtv[i]);
+    {
+        D3D11_TEXTURE2D_DESC td;
+        memset(&td, 0, sizeof td);
+        td.Width = G.rt_w; td.Height = G.rt_h; td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_D32_FLOAT; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        ID3D11Device_CreateTexture2D(dev, &td, NULL, &ds_tex);
+        ID3D11Device_CreateDepthStencilView(dev, (ID3D11Resource *)ds_tex, NULL, &ds_dsv);
+    }
+    for (i = 0; i < 2; i++) ID3D11DeviceContext_ClearRenderTargetView(ctx, rt_rtv[i], black);
+    ID3D11DeviceContext_ClearDepthStencilView(ctx, ds_dsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
+    for (i = 0; i < 2; i++)
+        if (!G.gpu_newer[i]) d3d_lfb_upload(i, 0, 0, FB_W, FB_H);
+    G.dirty = 1;
+    glog("widescreen: render target now %dx%d (%s)", G.rt_w, G.rt_h, G.wide ? "wide, 2D in the 4:3 box" : "4:3");
 }
 
 void d3d_release_textures(void)
@@ -452,6 +574,7 @@ void d3d_close(void)
     REL(vb); REL(cb_main); REL(cb_util);
     REL(rs); REL(smp_point); REL(smp_linear); REL(ds_clear); REL(ds_off); REL(bs_off);
     REL(vs_main); REL(vs_full); REL(ps_main); REL(ps_clear); REL(ps_lfb); REL(ps_readback); REL(ps_present);
+    REL(ps_mirror); d3d_mirror_release();
     REL(layout);
     REL(bb_rtv); REL(bb_tex);
     REL(sc);
@@ -561,10 +684,7 @@ static void set_target(int buf)
 static void set_scissor(void)
 {
     D3D11_RECT r;
-    r.left = (LONG)floorf(G.clip[0] * G.sx + 0.5f);
-    r.top = (LONG)floorf(G.clip[1] * G.sy + 0.5f);
-    r.right = (LONG)floorf(G.clip[2] * G.sx + 0.5f);
-    r.bottom = (LONG)floorf(G.clip[3] * G.sy + 0.5f);
+    clip_rect(&r);
     ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &r);
 }
 
@@ -719,8 +839,11 @@ void d3d_clear(FxU32 color, FxU32 alpha, FxU32 depth)
     c[2] = (color & 255) / 255.0f;
     c[3] = (alpha & 255) / 255.0f;
     p[0] = (depth & 0xFFFF) / 65535.0f;
-    r.left = (LONG)floorf(G.clip[0] * G.sx + 0.5f); r.top = (LONG)floorf(G.clip[1] * G.sy + 0.5f);
-    r.right = (LONG)floorf(G.clip[2] * G.sx + 0.5f); r.bottom = (LONG)floorf(G.clip[3] * G.sy + 0.5f);
+    clip_rect(&r);
+    /* a clear of the whole 640x480 screen clears the whole picture, side strips included */
+    if (G.clip[0] <= 0 && G.clip[1] <= 0 && G.clip[2] >= FB_W && G.clip[3] >= FB_H) {
+        r.left = 0; r.top = 0; r.right = G.rt_w; r.bottom = G.rt_h;
+    }
     if (r.left <= 0 && r.top <= 0 && r.right >= G.rt_w && r.bottom >= G.rt_h) {
         if (G.color_mask_rgb) ID3D11DeviceContext_ClearRenderTargetView(ctx, rt_rtv[idx], c);
         if (G.depth_mask) ID3D11DeviceContext_ClearDepthStencilView(ctx, ds_dsv, D3D11_CLEAR_DEPTH, p[0], 0);
@@ -749,9 +872,21 @@ void d3d_lfb_upload(int buf, int x, int y, int w, int h)
     ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)lfb_tex, 0);
     u[0] = G.cfg_menu_linear ? 1 : 0;
     /* draw only the rectangle that was written (pixel edges scaled to the render size) */
-    r.left = (LONG)floorf(x * G.sx + 0.5f); r.top = (LONG)floorf(y * G.sy + 0.5f);
-    r.right = (LONG)floorf((x + w) * G.sx + 0.5f); r.bottom = (LONG)floorf((y + h) * G.sy + 0.5f);
-    util_pass(ps_lfb, rt_rtv[idx], NULL, 0, 0, G.rt_w, G.rt_h, ds_off, lfb_srv, NULL, smp_point, NULL, NULL, u, &r);
+    /* the 640x480 LFB picture always goes in the centred 4:3 box (the whole target when 4:3) */
+    if (lfb_ck()) {                     /* cockpit (its mirror): whole width, dropped down */
+        float y0 = G.ck_oy * G.sy, hh = FB_H * G.ck_s * G.sy;
+        r.left = (LONG)floorf(rx(x, 0) + 0.5f); r.top = (LONG)floorf(y0 + y * G.ck_s * G.sy + 0.5f);
+        r.right = (LONG)floorf(rx(x + w, 0) + 0.5f); r.bottom = (LONG)floorf(y0 + (y + h) * G.ck_s * G.sy + 0.5f);
+        if (r.top < 0) r.top = 0;
+        if (r.bottom > G.rt_h) r.bottom = G.rt_h;
+        if (r.bottom > r.top)
+            util_pass(ps_lfb, rt_rtv[idx], NULL, 0, y0, G.rt_w, hh, ds_off, lfb_srv, NULL, smp_point, NULL, NULL, u, &r);
+        G.gpu_newer[buf] = 0;
+        return;
+    }
+    r.left = (LONG)floorf(rx(x, 1) + 0.5f); r.top = (LONG)floorf(y * G.sy + 0.5f);
+    r.right = (LONG)floorf(rx(x + w, 1) + 0.5f); r.bottom = (LONG)floorf((y + h) * G.sy + 0.5f);
+    util_pass(ps_lfb, rt_rtv[idx], NULL, G.box_x, 0, G.box_w, G.rt_h, ds_off, lfb_srv, NULL, smp_point, NULL, NULL, u, &r);
     G.gpu_newer[buf] = 0;
 }
 
@@ -763,7 +898,13 @@ void d3d_lfb_sync_to_shadow(int buf)
     if (!ctx) return;
     d3d_flush();
     if (count++ < 10) glog("LFB read of GPU-rendered %s buffer: reading back from the GPU", buf ? "back" : "front");
-    util_pass(ps_readback, rb_rtv, NULL, 0, 0, FB_W, FB_H, ds_off, NULL, rt_srv[idx], smp_point, NULL, NULL, NULL, NULL);
+    {   /* read the centred 4:3 box (p0.z, p0.w: u scale and offset; the whole target when 4:3) */
+        /* cockpit: the whole width, v = (ck_oy + y * ck_s) / 480 (p0.x, p0.y: v scale and offset) */
+        float p[4] = { 1, 0, G.box_k, (float)G.box_x / G.rt_w };
+        G.shadow_ck[buf] = lfb_ck();
+        if (G.shadow_ck[buf]) { p[0] = G.ck_s; p[1] = G.ck_oy / FB_H; p[2] = 1; p[3] = 0; }
+        util_pass(ps_readback, rb_rtv, NULL, 0, 0, FB_W, FB_H, ds_off, NULL, rt_srv[idx], smp_point, NULL, p, NULL, NULL);
+    }
     ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)rb_staging, (ID3D11Resource *)rb_tex);
     if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)rb_staging, 0, D3D11_MAP_READ, 0, &m))) {
         for (row = 0; row < FB_H; row++)
@@ -771,6 +912,137 @@ void d3d_lfb_sync_to_shadow(int buf)
         ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)rb_staging, 0);
     }
     G.gpu_newer[buf] = 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* native-resolution cockpit mirror                                          */
+/* ------------------------------------------------------------------------- */
+/* The cockpit mirror used to be kept to its glass by 640x480 LFB copies: the forward view under the
+ * mirror saved before the game draws its mirror view, and put back around the glass afterwards. Scaled
+ * up (and with the cockpit dropped down at a scale that is not a whole number), those copies did not
+ * line up with the art's edges, which showed as a line beside the F50's mirror and see-through edges on
+ * the F355's mirror frame. Here the same steps are done on the GPU at the render size: the forward view
+ * is copied before the mirror view is drawn, and afterwards one pass puts it back wherever the mask
+ * (built by glide2x.dll from the dash art, in 640x480 art pixels) is not mirror glass:
+ *   0 the forward view, 2 the mirror (left as drawn), 3 glass left of the view (DSH01): the view's
+ *   left column, 4 the McLaren F1's left mirror: the view moved right by its x. */
+static ID3D11Texture2D *mir_tex[2];             /* 0: forward view saved, 1: copy of the mirror view */
+static ID3D11ShaderResourceView *mir_srv[2];
+static ID3D11Texture2D *mmask_tex;
+static ID3D11ShaderResourceView *mmask_srv;
+static int mir_tw, mir_th;                      /* size of mir_tex (the render target's when made) */
+static int mm_x, mm_y, mm_w, mm_h, mm_src;      /* the mask's rectangle (art pixels), the view's left x */
+static int mir_saved;                           /* the forward view was saved this frame */
+static D3D11_BOX mir_box;                       /* the render pixels saved */
+static float mir_map[4];                        /* render x = [0] + art x * [1], y = [2] + art y * [3] */
+
+void d3d_mirror_release(void)
+{
+    int i;
+    for (i = 0; i < 2; i++) { REL(mir_srv[i]); REL(mir_tex[i]); }
+    REL(mmask_srv); REL(mmask_tex);
+    mir_tw = mir_th = 0; mm_w = mm_h = 0; mir_saved = 0;
+}
+
+int d3d_mirror_mask(int x, int y, int w, int h, const unsigned char *m, int src_x)
+{
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_SUBRESOURCE_DATA init;
+    if (!dev || !ps_mirror || w <= 0 || h <= 0 || w > FB_W || h > FB_H) return 0;
+    REL(mmask_srv); REL(mmask_tex);
+    memset(&d, 0, sizeof d);
+    d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = DXGI_FORMAT_R8_UINT;
+    d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_IMMUTABLE; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    init.pSysMem = m; init.SysMemPitch = w; init.SysMemSlicePitch = 0;
+    if (FAILED(ID3D11Device_CreateTexture2D(dev, &d, &init, &mmask_tex))) { mmask_tex = NULL; return 0; }
+    if (FAILED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)mmask_tex, NULL, &mmask_srv))) {
+        REL(mmask_tex); return 0;
+    }
+    mm_x = x; mm_y = y; mm_w = w; mm_h = h; mm_src = src_x;
+    mir_saved = 0;
+    glog("mirror: native-resolution mirror on, mask %dx%d at (%d,%d), view left x %d", w, h, x, y, src_x);
+    return 1;
+}
+
+/* the art-to-render mapping now: the cockpit's (whole width, dropped down) or the 4:3 box */
+static void mirror_mapping(void)
+{
+    if (lfb_ck()) {
+        mir_map[0] = 0; mir_map[1] = G.sx;
+        mir_map[2] = G.ck_oy * G.sy; mir_map[3] = G.ck_s * G.sy;
+    } else {
+        mir_map[0] = G.wide ? (float)G.box_x : 0; mir_map[1] = G.wide ? (float)G.box_w / FB_W : G.sx;
+        mir_map[2] = 0; mir_map[3] = G.sy;
+    }
+}
+
+/* the mask's rectangle in render pixels, 2 pixels wider all round (rounding of the game's own clip) */
+static int mirror_rect(D3D11_BOX *b)
+{
+    int l = (int)floorf(mir_map[0] + mm_x * mir_map[1]) - 2, r = (int)ceilf(mir_map[0] + (mm_x + mm_w) * mir_map[1]) + 2;
+    int t = (int)floorf(mir_map[2] + mm_y * mir_map[3]) - 2, bt = (int)ceilf(mir_map[2] + (mm_y + mm_h) * mir_map[3]) + 2;
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > G.rt_w) r = G.rt_w;
+    if (bt > G.rt_h) bt = G.rt_h;
+    if (r <= l || bt <= t) return 0;
+    b->left = l; b->right = r; b->top = t; b->bottom = bt; b->front = 0; b->back = 1;
+    return 1;
+}
+
+static int mirror_textures(void)
+{
+    int i;
+    if (mir_tex[0] && mir_tw == G.rt_w && mir_th == G.rt_h) return 1;
+    for (i = 0; i < 2; i++) { REL(mir_srv[i]); REL(mir_tex[i]); }
+    for (i = 0; i < 2; i++)
+        make_tex2d(G.rt_w, G.rt_h, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, 0,
+                   &mir_tex[i], &mir_srv[i], NULL);
+    if (!mir_srv[0] || !mir_srv[1]) { for (i = 0; i < 2; i++) { REL(mir_srv[i]); REL(mir_tex[i]); } mir_tw = mir_th = 0; return 0; }
+    mir_tw = G.rt_w; mir_th = G.rt_h;
+    return 1;
+}
+
+static int draw_idx(void) { return G.render_buffer == 0 ? front_idx : 1 - front_idx; }
+
+/* before the game draws its mirror view: save the forward view under the mirror */
+int d3d_mirror_save(void)
+{
+    mir_saved = 0;
+    if (!ctx || !mmask_srv || !mirror_textures()) return 0;
+    d3d_flush();
+    mirror_mapping();
+    if (!mirror_rect(&mir_box)) return 0;
+    ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)mir_tex[0], 0, mir_box.left, mir_box.top, 0,
+                                              (ID3D11Resource *)rt_tex[draw_idx()], 0, &mir_box);
+    mir_saved = 1;
+    return 1;
+}
+
+/* at HUD time: the forward view back wherever the mask is not glass (the mirror frame is drawn next) */
+int d3d_mirror_restore(void)
+{
+    float c[4] = { 0, 0, 0, 0 };
+    uint32_t u[4];
+    D3D11_RECT r;
+    ID3D11ShaderResourceView *m = NULL;
+    int idx = draw_idx(), buf = G.render_buffer == 0 ? 0 : 1;
+    if (!ctx || !mir_saved || !mmask_srv || mir_tw != G.rt_w || mir_th != G.rt_h) { mir_saved = 0; return 0; }
+    mir_saved = 0;
+    d3d_flush();
+    ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)mir_tex[1], 0, mir_box.left, mir_box.top, 0,
+                                              (ID3D11Resource *)rt_tex[idx], 0, &mir_box);
+    c[0] = floorf(mir_map[0] + (mm_src + 0.5f) * mir_map[1]);                /* the view's left column */
+    c[1] = floorf(mm_src * mir_map[1] + 0.5f);                               /* the left mirror's offset */
+    u[0] = (uint32_t)mm_x; u[1] = (uint32_t)mm_y; u[2] = (uint32_t)mm_w; u[3] = (uint32_t)mm_h;
+    r.left = mir_box.left; r.top = mir_box.top; r.right = mir_box.right; r.bottom = mir_box.bottom;
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 2, 1, &mir_srv[1]);
+    util_pass(ps_mirror, rt_rtv[idx], NULL, 0, 0, G.rt_w, G.rt_h, ds_off, mmask_srv, mir_srv[0], smp_point,
+              c, mir_map, u, &r);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 2, 1, &m);
+    G.gpu_newer[buf] = 1;
+    if (buf == 0) G.front_dirty = 1;
+    return 1;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -827,19 +1099,36 @@ static void dump_backbuffer(void)
 static void present_rt(int idx, int sync)
 {
     static const float black[4] = { 0, 0, 0, 1 };
-    float p[4] = { 0, 1, 0, 0 };
+    float p[4] = { 0, 1, 1, 0 };
     float gamma = (G.gamma > 0.1f ? G.gamma : 1.0f) * G.cfg_gamma;
+    int vx = G.view_x, vy = G.view_y, vw = G.view_w, vh = G.view_h;
     HRESULT hr;
     p[1] = 1.0f / gamma;
     track_client_size();
+#if NFS2_DEBUG
+    {   /* Page Up (debug): next test screen shape */
+        static int was;
+        int down = (GetAsyncKeyState(VK_PRIOR) & 0x8000) != 0;
+        if (down && !was && GetForegroundWindow() == G.hwnd) {
+            test_asp_i = (test_asp_i + 1) % (int)(sizeof test_asp / sizeof test_asp[0]);
+            resize_targets();
+            compute_view();
+            glog("test screen shape (Page Up): %s, render target %dx%d", test_asp_name[test_asp_i], G.rt_w, G.rt_h);
+        }
+        was = down;
+    }
+#endif
+    vx = G.view_x; vy = G.view_y; vw = G.view_w; vh = G.view_h;
+    if (G.wide && G.shown_wide) picture_area(G.out_w, G.out_h, &vx, &vy, &vw, &vh);   /* a race: the whole width */
+    else if (G.wide) { p[2] = G.box_k; p[3] = (float)G.box_x / G.rt_w; }           /* menus: the 4:3 box, black side bars */
     ID3D11DeviceContext_ClearRenderTargetView(ctx, bb_rtv, black);
-    util_pass(ps_present, bb_rtv, NULL, G.view_x, G.view_y, G.view_w, G.view_h, ds_off, NULL, rt_srv[idx],
+    util_pass(ps_present, bb_rtv, NULL, vx, vy, vw, vh, ds_off, NULL, rt_srv[idx],
               G.cfg_linear ? smp_linear : smp_point, NULL, p, NULL, NULL);
     present_count++;
     if (NFS2_DEBUG && G.cfg_dump_frame && (present_count == (uint32_t)G.cfg_dump_frame ||
                              (G.cfg_dump_frame < 0 && present_count % (uint32_t)(-G.cfg_dump_frame) == 0)))
         dump_backbuffer();
-    if (shot_wanted(G.hwnd)) shot_take(dev, ctx, bb_tex, G.view_x, G.view_y, G.view_w, G.view_h);
+    if (shot_wanted(G.hwnd)) shot_take(dev, ctx, bb_tex, vx, vy, vw, vh);
     hr = IDXGISwapChain_Present(sc, sync, 0);
     if (FAILED(hr)) {
         static int n;
@@ -873,6 +1162,8 @@ void d3d_swap(int interval)
     if (!ctx) return;
     d3d_flush();
     pace(interval);
+    G.shown_wide = G.frame_wide; G.ck_frame = 0;    /* the frame now shown had the main view in it */
+    G.frame_wide = 0;
     present_rt(1 - front_idx, interval > 0 ? G.sync_interval : 0);
     /* the back buffer becomes the front buffer */
     front_idx = 1 - front_idx;

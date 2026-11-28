@@ -63,6 +63,9 @@ int shot_wanted(HWND hwnd)
         if (every < 0) { char b[16]; every = GetEnvironmentVariableA("NFS2_SHOT_EVERY", b, sizeof b) ? atoi(b) : 0; }
         if (every > 0 && ++n % every == 0) fire = 1;
     }
+    {   extern int g_review_shot;       /* cockpit review (gl_api.c) */
+        if (g_review_shot > 0) { g_review_shot = 0; fire = 1; }
+    }
 #endif
     return fire;
 }

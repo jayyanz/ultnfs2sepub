@@ -83,6 +83,14 @@ static void load_config(void)
     G.cfg_fog = 1;                         /* the game's own table fog, as on a Voodoo */
     G.cfg_hud_clamp = 1;                   /* no outlines round HUD pictures at high resolution (hud_clamp) */
     G.cfg_gamma = 1.0f;
+    G.cfg_wide = cfg_int(ini, "Widescreen", 1) != 0;   /* Widescreen=0: the 4:3 picture on any screen */
+    GetPrivateProfileStringA("glide", "HudScale", "1.0", buf, sizeof buf, ini);
+    G.cfg_hud_scale = (float)atof(buf);                /* HudScale: 0.25 to 2.0, 1.0 the original size */
+    if (G.cfg_hud_scale < 0.25f || G.cfg_hud_scale > 2.0f) G.cfg_hud_scale = 1.0f;
+    GetPrivateProfileStringA("glide", "CockpitView", "cropped", buf, sizeof buf, ini);
+    G.cfg_ck43 = !strcmp(buf, "4:3") || !strcmp(buf, "43");   /* CockpitView: cropped (default) or 4:3 (jayyanz, 28 Nov 2026) */
+    G.cfg_mirror_drop = cfg_int(ini, "MirrorBelowHud", 1) != 0;   /* per car in glide2x.dll (jayyanz, 26 Nov 2026) */
+    G.cfg_ck_raise = 100;                  /* 100 for every car (jayyanz, 22 Nov 2026); CockpitRaise: debug only */
     G.cfg_windowed = cfg_int(ini, "Windowed", 0) != 0;
     G.cfg_vsync = cfg_int(ini, "VSync", 1) != 0;
     if (G.cfg_windowed) {                  /* window size; full screen always uses the desktop */
@@ -92,6 +100,9 @@ static void load_config(void)
     if (!NFS2_DEBUG) return;
     /* Width and Height are the window size only, in every build (full screen always uses the
      * desktop's 4:3 size). */
+    G.cfg_ck_raise = cfg_int(ini, "CockpitRaise", 100);   /* eye position in the cropped cockpit (debug) */
+    if (G.cfg_ck_raise < 0) G.cfg_ck_raise = 0;
+    if (G.cfg_ck_raise > 100) G.cfg_ck_raise = 100;
     G.cfg_fps_limit = cfg_int(ini, "FrameLimit", 60);
     G.cfg_linear = cfg_int(ini, "LinearScaling", 1);
     G.cfg_menu_linear = cfg_int(ini, "LinearLfb", 1);
@@ -162,12 +173,152 @@ static void palettes_update(void)
 static float g_bias;   /* current depth bias level */
 static FxU32 g_stw_hint; /* GR_HINT_STWHINT flags */
 
+/* Widescreen: a textured flat picture (w = 1 at every corner) drawn inside the main view is a 2D
+ * overlay sized in screen pixels (the start countdown lights), so it goes in the 4:3 box like the HUD
+ * instead of being stretched with the 3D. The horizon's haze strip is flat too but untextured, and
+ * stays across the width. Set per triangle. */
+static int g_flat2d;
+static int g_hud;               /* this primitive is HUD, map or mirror (layers 2 to 4) */
+static HudAnchor g_hud_a;
+
+/* HUD placement. The top bar (gear and track piece, timer, position, lap) runs across the whole width:
+ * the left piece keeps its size at the left edge and the extra width is shared by the timer, position
+ * and lap boxes (their panels stretched, their text and pictures moved to stay centred in them); the
+ * mirror box stays under the bar's right end. Pieces in the bottom left and bottom right corners go to
+ * the screen's corners; anything else (messages in the middle) stays centred. HudScale shrinks or grows
+ * each piece towards its anchor (the bar and the mirror box: their height and the text size). */
+#define TB_SLOPE 0.97f          /* the bar's slanted dividers: x falls 0.97 for each unit down */
+#define TB_MAXY  76.0f          /* the bar's lowest point (the left piece ends at y 72) */
+static const float tb_b[5] = { 0.0f, 170.0f, 330.0f, 491.0f, 640.0f };   /* left piece, timer, position, lap,
+                                                                          * at y 36 (dividers made upright) */
+static float tb_width(void) { return hud_wide() ? FB_W / G.box_k : (float)FB_W; }   /* screen width, uniform units */
+static void tb_bounds(float *B)
+{
+    float h = G.cfg_hud_scale, e = tb_width() - FB_W * h;   /* extra width, shared by the three boxes */
+    B[0] = 0; B[1] = tb_b[1] * h; B[2] = tb_b[2] * h + e / 3; B[3] = tb_b[3] * h + e * 2 / 3; B[4] = tb_b[4] * h + e;
+}
+static int tb_seg(float p) { int i = 0; while (i < 3 && p >= tb_b[i + 1]) i++; return i; }
+static float tb_stretch(float p)        /* upright x -> upright x on screen (uniform units) */
+{
+    float B[5], h = G.cfg_hud_scale; int i = tb_seg(p), j;
+    tb_bounds(B);
+    for (j = 1; j <= 4; j++)            /* at a divider or the end: move with it, so panels meet the dividers */
+        if (fabsf(p - tb_b[j]) < 6.0f) return p * h + (B[j] - tb_b[j] * h);
+    return B[i] + (p - tb_b[i]) * (B[i + 1] - B[i]) / (tb_b[i + 1] - tb_b[i]);
+}
+static float hud_base(float y) { return G.hud_split && y >= FB_H / 2 ? (float)(FB_H / 2) : 0.0f; }
+static float hud_h(void) { return G.hud_split ? (float)(FB_H / 2) : (float)FB_H; }
+static void tb_classify(HudAnchor *a, float p0, float p1)   /* p0, p1: the primitive's upright x range */
+{
+    float B[5], c = (p0 + p1) * 0.5f, h = G.cfg_hud_scale;
+    int i0 = tb_seg(p0 + 4.0f), i1 = tb_seg(p1 - 4.0f), i = tb_seg(c);
+    a->edge = 2;
+    int textured = G.cb.cc[0] == GR_COMBINE_FUNCTION_SCALE_OTHER && G.cb.cc[3] == 1;   /* texture: text or picture */
+    if (!textured && (i0 != i1 || p1 - p0 >= 0.5f * (tb_b[i + 1] - tb_b[i]))) { a->bar = 1; return; }   /* a panel */
+    tb_bounds(B);
+    a->bar = 2;                                                                 /* text, picture, divider */
+    if (c - tb_b[i] < 8.0f) a->shift = B[i] - tb_b[i] * h;
+    else if (tb_b[i + 1] - c < 8.0f) a->shift = B[i + 1] - tb_b[i + 1] * h;
+    else a->shift = (B[i] + B[i + 1]) * 0.5f - (tb_b[i] + tb_b[i + 1]) * 0.5f * h;
+}
+static void tb_map(const HudAnchor *a, float *x, float *y)   /* Glide units in and out */
+{
+    float h = G.cfg_hud_scale, k = hud_wide() ? G.box_k : 1.0f, u, ly = *y - a->base;
+    if (a->bar == 1 && *x >= FB_W - 1.0f) u = tb_width() - (FB_W - *x) * h;      /* the bar's upright right end */
+    else if (a->bar == 1) u = tb_stretch(*x + (ly - 36.0f) * TB_SLOPE) - h * (ly - 36.0f) * TB_SLOPE;
+    else u = *x * h + a->shift;
+    *x = G.f43 && G.wide ? G.box_off + u * G.box_k : u * k;   /* 4:3 cockpit frame: the 4:3 layout, in the box */
+    *y = a->base + ly * h;
+}
+
+void hud_anchor_for(float cx, float cy, HudAnchor *a)
+{
+    /* split screen: the same layout within each player's half (base, hh) */
+    float base = hud_base(cy), hh = hud_h(), ly = cy - base;
+    a->bar = 0; a->shift = 0; a->base = base;
+    if (G.layer == 4) { a->ax = FB_W; a->ay = base + hh; a->edge = 1; return; }     /* map: bottom right */
+    if (!G.hud_split && (G.layer == 2 || (cy < 160.0f && cy >= 40.0f && cx >= 470.0f))) {   /* the mirror box and frame */
+        a->ax = FB_W; a->ay = 0; a->edge = 3; return;
+    }
+    if (ly < hh / 3) { a->ax = FB_W * 0.5f; a->ay = base; a->edge = 0; return; }     /* top, below the bar */
+    if (ly >= hh * 0.75f) {
+        if (cx < 213.0f) { a->ax = 0; a->ay = base + hh; a->edge = -1; return; }       /* bottom left */
+        if (cx > 427.0f) { a->ax = FB_W; a->ay = base + hh; a->edge = 1; return; }    /* bottom right */
+        a->ax = FB_W * 0.5f; a->ay = base + hh; a->edge = 0; return;                   /* bottom middle */
+    }
+    if (cx <= 8.0f) { a->ax = 0; a->ay = base + ly; a->edge = -1; return; }          /* edge lines (middle): the screen's edges */
+    if (cx >= FB_W - 8.0f) { a->ax = FB_W; a->ay = base + ly; a->edge = 1; return; }
+    a->ax = FB_W * 0.5f; a->ay = base + hh * 0.5f; a->edge = 0;                        /* middle */
+}
+
+static float hud_map_x0(const HudAnchor *a, float x)
+{
+    if (a->edge == 2) return (x * G.cfg_hud_scale + a->shift) * (hud_wide() ? G.box_k : 1.0f);
+    if (a->edge == 3) return (tb_width() - (FB_W - x) * G.cfg_hud_scale) * (hud_wide() ? G.box_k : 1.0f);
+    x = a->ax + (x - a->ax) * G.cfg_hud_scale;
+    if (!hud_wide()) return x;
+    if (a->edge < 0) return x * G.box_k;                       /* the screen's left edge */
+    if (a->edge > 0) return FB_W - (FB_W - x) * G.box_k;       /* the screen's right edge */
+    return G.box_off + x * G.box_k;                            /* centred */
+}
+
+float hud_map_x(const HudAnchor *a, float x)
+{
+    x = hud_map_x0(a, x);
+    return G.f43 && G.wide ? G.box_off + x * G.box_k : x;     /* 4:3 cockpit frame: the 4:3 layout, in the box */
+}
+
+float hud_map_y(const HudAnchor *a, float y)
+{
+    return a->ay + (y - a->ay) * G.cfg_hud_scale;
+}
+
+static float unsnap(float v) { return v >= 524288.0f ? v - 786432.0f : v; }
+
+static void hud_begin(const GrVertex *a, const GrVertex *b, const GrVertex *c)
+{
+    float x0, x1, y0, y1, v;
+    g_hud = hud_active();
+    if (!g_hud) return;
+    x0 = x1 = unsnap(a->x); y0 = y1 = unsnap(a->y);
+    v = unsnap(b->x); if (v < x0) x0 = v; if (v > x1) x1 = v;
+    v = unsnap(c->x); if (v < x0) x0 = v; if (v > x1) x1 = v;
+    v = unsnap(b->y); if (v < y0) y0 = v; if (v > y1) y1 = v;
+    v = unsnap(c->y); if (v < y0) y0 = v; if (v > y1) y1 = v;
+    hud_anchor_for((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, &g_hud_a);
+    if (G.layer == 3 && y0 >= 36.0f && y1 < 160.0f && x0 >= 470.0f) {   /* the mirror frame's edges */
+        g_hud_a.ax = FB_W; g_hud_a.ay = 0; g_hud_a.edge = 3; g_hud_a.bar = 0;
+    } else if (G.layer == 3 && y0 >= hud_base(y0) && y1 - hud_base(y0) <= TB_MAXY) {   /* the top bar: its upright x range */
+        float p[3], p0, p1, bs = hud_base(y0) + 36.0f;
+        g_hud_a.base = hud_base(y0);
+        p[0] = unsnap(a->x) + (unsnap(a->y) - bs) * TB_SLOPE;
+        p[1] = unsnap(b->x) + (unsnap(b->y) - bs) * TB_SLOPE;
+        p[2] = unsnap(c->x) + (unsnap(c->y) - bs) * TB_SLOPE;
+        p0 = fminf(p[0], fminf(p[1], p[2])); p1 = fmaxf(p[0], fmaxf(p[1], p[2]));
+        tb_classify(&g_hud_a, p0, p1);
+    }
+}
+/* A flat textured triangle (w 1) in the main view is a 2D picture drawn over the scene, such as the start
+ * countdown lights, and goes in the 4:3 box. But the horizon backdrop is also drawn flat when its colours
+ * make it a plain texture (Proving Grounds' storm sky), before anything else in the view: so only flat
+ * triangles after the scene's first triangle in depth count. */
+static int flat_overlay(const GrVertex *a, const GrVertex *b, const GrVertex *c)
+{
+    return G.view_3d && a->oow > 0.999f && b->oow > 0.999f && c->oow > 0.999f &&
+           unsnap(a->y) < 400.0f && unsnap(b->y) < 400.0f && unsnap(c->y) < 400.0f &&   /* not road right at the bottom */
+           G.cb.cc[0] == GR_COMBINE_FUNCTION_SCALE_OTHER && G.cb.cc[3] == 1;   /* GR_COMBINE_OTHER_TEXTURE */
+}
+
 static void conv(const GrVertex *s, GVtx *d)
 {
     float x = s->x, y = s->y;
     /* Some Glide games add 3<<18 to x/y to snap them to 1/16 pixel. */
     if (x >= 524288.0f) { x -= 786432.0f; if (!G.snap_seen) { G.snap_seen = 1; glog("vertex snapping offset detected"); } }
     if (y >= 524288.0f) y -= 786432.0f;
+    if (g_hud && g_hud_a.edge == 2) tb_map(&g_hud_a, &x, &y);                    /* the top bar */
+    else if (g_hud) { x = hud_map_x(&g_hud_a, x); y = hud_map_y(&g_hud_a, y); }   /* HUD, map, mirror: anchored */
+    else if (ck_active()) y = G.ck_oy + y * G.ck_s;                              /* cockpit: whole width, dropped down */
+    else if (G.wide && (G.layer != 1 || g_flat2d)) x = G.box_off + x * G.box_k;   /* 2D: into the centred 4:3 box */
     d->x = x; d->y = y;
     d->ooz = s->ooz;
     d->oow = s->oow;
@@ -218,6 +369,147 @@ static void hud_clamp(GVtx *v)
 #endif
 }
 
+/* Widescreen, asked by our glide2x.dll (Windows NT only). nfs2glide_wide_k: the factor (16.16) for the
+ * game's horizontal projection scale, 0x10000 when the picture is 4:3. nfs2glide_layer: 1 while the
+ * game draws its one-player main view (drawn across the whole width), 0 for everything else. */
+/* nfs2glide_layer: 1 while the game draws its one-player main view (drawn across the whole width),
+ * 2 its mirror view, 3 the HUD, 4 the map (placed by hud_anchor_for, sized by HudScale), 5 the cockpit
+ * (our dash and its mirror, uniform across the whole width), 0 anything else. 0x101: the main view
+ * behind the dropped-down cockpit. */
+__declspec(dllexport) int nfs2glide_wide_k(void)
+{
+    return G.wide ? (int)(G.box_k * 65536.0f + 0.5f) : 0x10000;
+}
+
+/* nfs2glide_cockpit_oy: the cockpit drop-down's offset (16.16 Glide y units, 0 or less), so glide2x.dll
+ * moves the view centre with the art: y 200 -> 200 * (1 / k) + offset */
+#if NFS2_DEBUG
+int g_review_shot;              /* debug: a cockpit review screenshot is due (gl_shot.c) */
+/* debug, for choosing eye positions: NFS2_CKREVIEW=n steps CockpitRaise through 0, 25, 50, 75 and 100,
+ * n seconds each from the first cockpit frame, with a screenshot near the end of each step */
+static void ck_review(void)
+{
+    static int secs = -1, last = -1;
+    static DWORD t0;
+    DWORD ms;
+    int step;
+    if (secs < 0) { char b[16]; secs = GetEnvironmentVariableA("NFS2_CKREVIEW", b, sizeof b) ? atoi(b) : 0; }
+    if (secs <= 0) return;
+    if (!t0) t0 = GetTickCount();
+    ms = GetTickCount() - t0;
+    step = (int)(ms / (DWORD)(secs * 1000));
+    if (step > 4) return;
+    if (step != last) {
+        last = step;
+        G.cfg_ck_raise = step * 25;
+        G.ck_oy = -(float)G.cfg_ck_raise / 100.0f * 200.0f * (G.ck_s - 1.0f);
+        glog("cockpit review: CockpitRaise %d", G.cfg_ck_raise);
+    }
+    if (ms % (DWORD)(secs * 1000) > (DWORD)(secs * 800) && g_review_shot != step + 1 && g_review_shot >= 0) {
+        static int shot_done[5];
+        if (!shot_done[step]) { shot_done[step] = 1; g_review_shot = step + 1; glog("cockpit review: shot at CockpitRaise %d", step * 25); }
+    }
+}
+#endif
+
+__declspec(dllexport) int nfs2glide_cockpit_oy(void)
+{
+#if NFS2_DEBUG
+    if (G.wide) ck_review();
+#endif
+    return G.wide ? (int)(G.ck_oy * 65536.0f) : 0;
+}
+
+/* The native-resolution cockpit mirror, for glide2x.dll's dash: nfs2glide_mirror_mask
+ * gives the mirror's mask (w x h art pixels at x, y; values in gl_d3d.c) and the mirror view's left x,
+ * nfs2glide_mirror_save is called before the game draws its mirror view, nfs2glide_mirror_restore at
+ * HUD time. Each returns 1 when done here, 0 when glide2x.dll should use its LFB copies instead. */
+__declspec(dllexport) int nfs2glide_mirror_mask(int x, int y, int w, int h, const unsigned char *m, int src_x)
+{
+    int r;
+    LOCK();
+    r = d3d_mirror_mask(x, y, w, h, m, src_x);
+    UNLOCK();
+    return r;
+}
+
+__declspec(dllexport) int nfs2glide_mirror_save(void)
+{
+    int r;
+    LOCK();
+    r = d3d_mirror_save();
+    UNLOCK();
+    return r;
+}
+
+__declspec(dllexport) int nfs2glide_mirror_restore(void)
+{
+    int r;
+    LOCK();
+    r = d3d_mirror_restore();
+    UNLOCK();
+    return r;
+}
+
+/* nfs2glide_cockpit_clear_y: on a wide screen (MirrorBelowHud=1, the default), the first cockpit art row (16.16)
+ * clear of the top bar (its bottom edge at about 38 of 480, scaled by HudScale, plus 2), so glide2x.dll
+ * can lower the cockpit mirror to it; 0 otherwise (the mirror stays where the art has it). */
+__declspec(dllexport) int nfs2glide_cockpit_clear_y(void)
+{
+    float y;
+    if (!G.wide || !G.cfg_mirror_drop || G.ck_s <= 0) return 0;
+    y = (40.0f * G.cfg_hud_scale - G.ck_oy) / G.ck_s;
+    return y > 0 ? (int)(y * 65536.0f) : 0;
+}
+
+/* nfs2glide_cockpit_43: CockpitView=4:3 on a wide picture. glide2x.dll calls it with 1 when the one-player
+ * main view about to be drawn is the cockpit view, 0 when it is another view: 1 back means the frame is
+ * drawn 4:3 (the game's 4:3 projection, everything in the centred 4:3 box with side bars, the HUD as on a
+ * 4:3 screen). -1 only asks whether the 4:3 cockpit is on. */
+__declspec(dllexport) int nfs2glide_cockpit_43(int on)
+{
+    int f = G.wide && G.cfg_ck43;
+    if (on < 0) return f;
+    f = f && on;
+    LOCK();
+    if (f != G.f43) {
+        d3d_flush(); G.f43 = f; G.dirty = 1;
+#if NFS2_DEBUG
+        glog("cockpit view: %s", f ? "4:3 (CockpitView=4:3)" : "wide");
+#endif
+    }
+    UNLOCK();
+    return f;
+}
+
+/* nfs2glide_sprite: glide2x.dll draws one of the game's screen quads (rain, snow, drops on the screen,
+ * sized in screen pixels) between 1 and 0: kept at their 4:3 shape on a wide picture. No flush needed. */
+__declspec(dllexport) void nfs2glide_sprite(int on)
+{
+    G.sprite = on != 0;
+}
+
+__declspec(dllexport) void nfs2glide_layer(int layer)
+{
+    LOCK();
+    int ck = (layer & 0x100) != 0;      /* with layer 1: the cockpit drop-down is on */
+    int split = (layer & 0x200) != 0;   /* with the HUD layers: split screen, placed per player's half */
+    layer &= 0xff;
+    if (layer < 0 || layer > 5) layer = 0;
+    if (layer != G.layer || ck != G.ck_main || split != G.hud_split) {
+        d3d_flush(); G.layer = layer; G.ck_main = ck; G.hud_split = split; G.dirty = 1;
+    }
+    if (ck) G.ck_frame = 1;
+    if (layer == 1) G.view_3d = 0;      /* a main view begins: nothing in depth drawn in it yet */
+#if NFS2_DEBUG
+    {
+        static int logged;
+        if (layer == 1 && !logged++) glog("widescreen: first main view drawn (%s); HUD scale %.2f", G.wide ? "across the whole width" : "4:3", G.cfg_hud_scale);
+    }
+#endif
+    UNLOCK();
+}
+
 static int culled(const GrVertex *a, const GrVertex *b, const GrVertex *c)
 {
     float dxAB, dxBC, dyAB, dyBC, area;
@@ -232,12 +524,81 @@ static int culled(const GrVertex *a, const GrVertex *b, const GrVertex *c)
     return area >= 0.0f;
 }
 
+/* Rain streaks: the game draws each as a small additive quad from its top point, two pixels wide at the
+ * bottom, sized in screen pixels; stretched across a wide picture they became long slanted dashes
+ * (jayyanz, Proving Grounds at 32:9). A streak starts with a triangle whose first two points are the
+ * same (its top); that triangle and the next one from the same top keep their 4:3 shape around the top,
+ * which itself is placed across the width like the rest of the scene. The raindrops that land on the
+ * screen are the same kind of picture (additive squares drawn right at the eye, w about 1.1) and are kept
+ * at their shape around their first corner the same way. */
+static float g_streak_x = -1e9f, g_streak_y = -1e9f;
+static int streak(const GrVertex *a, const GrVertex *b, const GrVertex *c)
+{
+    if (G.sprite && G.layer == 1 && G.wide) return 1;   /* the game's screen quads (weather), told by glide2x.dll */
+    if (G.layer != 1 || !G.wide || !G.view_3d || G.blend_rgb_sf != 1 || G.blend_rgb_df != 4) return 0;   /* SRC_ALPHA, ONE */
+    if (a->x == b->x && a->y == b->y) { g_streak_x = a->x; g_streak_y = a->y; return 1; }
+    if (a->oow > 0.5f && b->oow > 0.5f && c->oow > 0.5f) return 1;   /* raindrops on the windscreen: square, right at the eye */
+    return a->x == g_streak_x && a->y == g_streak_y;
+}
+
+static void unstretch(GrVertex *p, float ax)
+{
+    float x = unsnap(p->x), x0 = unsnap(ax);
+    p->x += (x - x0) * (G.box_k - 1.0f);
+}
+
 static void tri(const GrVertex *a, const GrVertex *b, const GrVertex *c)
 {
     GVtx v[3];
+    GrVertex sa, sb, sc;
     if (culled(a, b, c)) return;
     palettes_update();
+#if NFS2_DEBUG
+    if (G.layer == 1 && G.wide && G.view_3d && ((G.blend_rgb_sf == 1 && G.blend_rgb_df == 4) || G.sprite)) {
+        /* additive pictures in the main view: streaks (rain) kept at their shape, and any other small one
+         * listed (snow or sparks drawn some other way would show up here) */
+        static int nstreak, nother;
+        float x0 = fminf(unsnap(a->x), fminf(unsnap(b->x), unsnap(c->x))), x1 = fmaxf(unsnap(a->x), fmaxf(unsnap(b->x), unsnap(c->x)));
+        float y0 = fminf(unsnap(a->y), fminf(unsnap(b->y), unsnap(c->y))), y1 = fmaxf(unsnap(a->y), fmaxf(unsnap(b->y), unsnap(c->y)));
+        int is = G.sprite || (a->x == b->x && a->y == b->y) || (a->x == g_streak_x && a->y == g_streak_y) || (a->oow > 0.5f && b->oow > 0.5f && c->oow > 0.5f);
+        if (is && !nstreak++) glog("widescreen: screen quads (rain, snow, screen drops) seen, kept at their 4:3 shape (first at %.0f,%.0f)", x0, y0);
+        else if (!is && x1 - x0 < 32 && y1 - y0 < 32 && nother < 12) {
+            nother++;
+            glog("widescreen: other small additive triangle in the main view: %.1f,%.1f %.1f,%.1f %.1f,%.1f oow %.4f alpha %.0f",
+                 unsnap(a->x), unsnap(a->y), unsnap(b->x), unsnap(b->y), unsnap(c->x), unsnap(c->y), a->oow, a->a);
+        }
+    }
+#endif
+    if (streak(a, b, c)) {
+        sa = *a; sb = *b; sc = *c;
+        unstretch(&sb, a->x); unstretch(&sc, a->x);
+        a = &sa; b = &sb; c = &sc;
+    }
+    g_flat2d = G.layer == 1 && G.wide && flat_overlay(a, b, c);
+    if (G.layer == 1 && (a->oow <= 0.999f || b->oow <= 0.999f || c->oow <= 0.999f)) G.view_3d = 1;
+    hud_begin(a, b, c);
+#if NFS2_DEBUG
+    if (g_flat2d) {   /* which overlays are moved into the box (countdown lights; anything else shows up here) */
+        static float seen[16][4];
+        static int nseen;
+        float x0 = a->x, x1 = a->x, y0 = a->y, y1 = a->y;
+        int i;
+        x0 = fminf(x0, fminf(b->x, c->x)); x1 = fmaxf(x1, fmaxf(b->x, c->x));
+        y0 = fminf(y0, fminf(b->y, c->y)); y1 = fmaxf(y1, fmaxf(b->y, c->y));
+        for (i = 0; i < nseen; i++)
+            if (fabsf(seen[i][0] - x0) < 2 && fabsf(seen[i][1] - y0) < 2 && fabsf(seen[i][2] - x1) < 2 && fabsf(seen[i][3] - y1) < 2) break;
+        if (i == nseen && nseen < 16) {
+            seen[nseen][0] = x0; seen[nseen][1] = y0; seen[nseen][2] = x1; seen[nseen][3] = y1; nseen++;
+            if (x0 >= 524288.0f) { x0 -= 786432.0f; x1 -= 786432.0f; }
+            if (y0 >= 524288.0f) { y0 -= 786432.0f; y1 -= 786432.0f; }
+            glog("widescreen: 2D overlay in the main view drawn in the 4:3 box: x %.0f..%.0f, y %.0f..%.0f", x0, x1, y0, y1);
+        }
+    }
+#endif
+    if (G.layer == 1) G.frame_wide = 1;
     conv(a, &v[0]); conv(b, &v[1]); conv(c, &v[2]);
+    g_flat2d = 0;
+    g_hud = 0;
     hud_clamp(v);
     d3d_add_tris(v, 3);
 }
@@ -252,17 +613,35 @@ static void quad_from(const GrVertex *a, const GrVertex *b, float ox, float oy)
     {
         GVtx v[6];
         palettes_update();
+        hud_begin(a, b, b);
         conv(&p[0], &v[0]); conv(&p[1], &v[1]); conv(&p[2], &v[2]);
         conv(&p[0], &v[3]); conv(&p[2], &v[4]); conv(&p[3], &v[5]);
+        g_hud = 0;
         d3d_add_tris(v, 6);
     }
+}
+
+/* A Glide line fills one pixel row (x-major) or column (y-major): the pixel whose centre is nearest the
+ * line, row floor(v - 0.5) for coordinate v. Drawn as a quad over exactly that scaled pixel, so at a high
+ * render size it still meets what the game drew next to it (the top bar's outline under its panels showed
+ * a thin strip of background when the quad was centred on v, half a pixel off). */
+static float line_shift(float v)
+{
+    float u = v >= 524288.0f ? v - 786432.0f : v;
+    return floorf(u - 0.5f) + 0.5f - u;            /* moves v to that pixel's centre */
 }
 
 static void line(const GrVertex *a, const GrVertex *b)
 {
     float dx = b->x - a->x, dy = b->y - a->y;
-    if (fabsf(dx) >= fabsf(dy)) quad_from(a, b, 0.0f, 0.5f);   /* x-major: widen in y */
-    else quad_from(a, b, 0.5f, 0.0f);
+    GrVertex a2 = *a, b2 = *b;
+    if (fabsf(dx) >= fabsf(dy)) {                   /* x-major: one pixel row, widened in y */
+        a2.y += line_shift(a->y); b2.y += line_shift(b->y);
+        quad_from(&a2, &b2, 0.0f, 0.5f);
+    } else {                                        /* y-major: one pixel column, widened in x */
+        a2.x += line_shift(a->x); b2.x += line_shift(b->x);
+        quad_from(&a2, &b2, 0.5f, 0.0f);
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1133,7 +1512,7 @@ FxBool GAPI grLfbReadRegion(FxI32 src, FxU32 x, FxU32 y, FxU32 w, FxU32 h, FxU32
     FxU32 row;
     if (src == GR_BUFFER_AUXBUFFER || !dst || x + w > FB_W || y + h > FB_H) return 0;
     LOCK();
-    if (G.open) { d3d_flush(); if (G.gpu_newer[buf]) d3d_lfb_sync_to_shadow(buf); }
+    if (G.open) { d3d_flush(); if (G.gpu_newer[buf] || G.shadow_ck[buf] != lfb_ck()) d3d_lfb_sync_to_shadow(buf); }
     for (row = 0; row < h; row++)
         memcpy((uint8_t *)dst + row * stride, G.shadow[buf] + (y + row) * FB_W + x, w * 2);
     UNLOCK();
@@ -1146,7 +1525,7 @@ FxBool GAPI grLfbWriteRegion(FxI32 dstbuf, FxU32 x, FxU32 y, FxI32 fmt, FxU32 w,
     FxU32 row, col;
     if (dstbuf == GR_BUFFER_AUXBUFFER || !src || x + w > FB_W || y + h > FB_H) return 0;
     LOCK();
-    if (G.open) { d3d_flush(); if (G.gpu_newer[buf]) d3d_lfb_sync_to_shadow(buf); }
+    if (G.open) { d3d_flush(); if (G.gpu_newer[buf] || G.shadow_ck[buf] != lfb_ck()) d3d_lfb_sync_to_shadow(buf); }
     for (row = 0; row < h; row++) {
         uint16_t *d = G.shadow[buf] + (y + row) * FB_W + x;
         const uint8_t *s = (const uint8_t *)src + row * stride;

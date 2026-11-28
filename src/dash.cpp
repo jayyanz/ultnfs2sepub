@@ -112,6 +112,7 @@ static u32  hist[256];
 static unsigned short sbuf[MIR_W * MIR_H], mbuf[MIR_W * MIR_H], lbuf[MIR_W * MIR_H];
 static u8   mmask[MIR_W * MIR_H], lmask[MIR_W * MIR_H];
 static unsigned short pbuf[MAXPAD * MIR_H];
+static int  m1_x, m1_y, m1_w, m1_h;            // McLaren F1 left mirror frame: screen position and size
 static u8   pmask[MAXPAD * MIR_H];
 
 // ---- log: dashlog.txt (the assembly builds' format) in the logs folder in the game folder ----
@@ -646,6 +647,68 @@ static void mirror_pad_fill(void)
     thrash_lfbwrite(x, mir_y, mpad, MIR_H, pbuf);
 }
 
+// Widescreen: with the cockpit dropped down, the top of the art (and the mirror with it) can be off the
+// screen or under the HUD's top bar. Per car and screen shape (jayyanz's choices, 26 Nov 2026, from the
+// mirror position review in Wine at 16:10, 16:9 and 21:9): 'a' the mirror where the art has it, 'l' the
+// mirror frame (and the McLaren F1's left mirror) lowered to the first art row clear of the bar, 'b' no
+// cockpit mirror, the game's own 3dfx mirror box instead (the Mustang at 21:9: its mirror is part of the
+// A-frame and wholly hidden). Screens wider than 21:9 use the 21:9 column. The Ford GT90 is lowered by its
+// frame, not its mounting arms, so the arms run up under the bar as in its 16:10 picture.
+// nfs2glide.dll gives the clear row (0 with MirrorBelowHud=0 or not wide); no nfs2glide.dll: nothing moves.
+// The shapes are loaded fresh each race.
+static const char mir_place[12][4] = {
+    "lll", "lll", "lll", "all", "aaa", "aab", "lll", "aal", "lll", "lll", "all", "all"
+};
+enum { GT90_CAR = 3 };
+typedef int (__cdecl *clear_y_fn)(void);
+typedef int (__cdecl *wide_k_fn2)(void);
+
+static void shape_lower(u8 *s, int dy)
+{
+    unsigned short *y = (unsigned short *)(s + 14);
+    *y = (unsigned short)((*y & ~0x3ff) | ((*y & 0x3ff) + dy));
+}
+
+static void mirror_drop(void)
+{
+    if (!mirshp || mirshp[0] != 0x7b || cartype >= 12) return;
+    HMODULE h = GetModuleHandleA("nfs2glide.dll");
+    clear_y_fn f = h ? (clear_y_fn)GetProcAddress(h, "nfs2glide_cockpit_clear_y") : 0;
+    wide_k_fn2 fk = h ? (wide_k_fn2)GetProcAddress(h, "nfs2glide_wide_k") : 0;
+    typedef int (__cdecl *ck43_fn)(int);
+    ck43_fn f43 = h ? (ck43_fn)GetProcAddress(h, "nfs2glide_cockpit_43") : 0;
+    if (!f || !fk) return;
+    if (f43 && f43(-1)) { LOG("  mirror: 4:3 cockpit view (CockpitView=4:3), where the art has it"); return; }
+    int cy = f(), k = fk();
+    if (cy <= 0 || k <= 0 || k >= 65536) return;
+    // screen shape from k = (4/3) / aspect: aspect x 1000 = 4/3 x 65536 x 1000 / k
+    int asp = (int)((4LL * 65536 * 1000) / (3LL * k));
+    int band = asp < 1690 ? 0 : asp < 2060 ? 1 : 2;
+    char how = mir_place[cartype][band];
+    if (how == 'b') {
+        mirshp = 0; mir1shp = 0;
+        LOG("  mirror: aspect %d/1000, the 3dfx mirror box instead of the cockpit mirror", asp);
+        return;
+    }
+    if (how != 'l') { LOG("  mirror: aspect %d/1000, where the art has it", asp); return; }
+    int clear = (cy + 0xffff) >> 16;
+    int top = *(const unsigned short *)(mirshp + 14) & 0x3ff;
+    int anchor = top;
+    if (cartype == GT90_CAR) {                  // first row of the frame itself, below the mounting arms
+        int w = (int)sh_w(mirshp), hh = (int)sh_h(mirshp);
+        for (int r = 0; r < hh; r++) {
+            int n = 0;
+            for (int x = 0; x < w; x++) n += mirshp[16 + r * w + x] != 0xff;
+            if (n > w / 3) { anchor = top + r; break; }
+        }
+    }
+    int dy = clear - anchor;
+    if (dy <= 0) { LOG("  mirror: aspect %d/1000, already clear of the top bar", asp); return; }
+    shape_lower(mirshp, dy);
+    if (mir1shp && mir1shp[0] == 0x7b) shape_lower(mir1shp, dy);
+    LOG("  mirror: aspect %d/1000, lowered %d rows below the top bar (art top %d -> %d)", asp, dy, top, top + dy);
+}
+
 static void mirror_prep(void)
 {
     mir_ok = 0;
@@ -730,6 +793,7 @@ static void mir1_prep(void)
     int w = (int)sh_w(s), h = (int)sh_h(s);
     if (w > 256 || h > 256) return;
     wheel_pos(s);
+    m1_x = mt_sx; m1_y = mt_sy; m1_w = w; m1_h = h;
     nlglass = 0;
     for (int r = 0; r < MIR_H; r++)
         for (int c = 0; c < MIR_W; c++) {
@@ -745,6 +809,84 @@ static void mir1_prep(void)
     for (u32 n = (u32)w * (u32)h; n; n--, p++) if (*p == (u8)glass) *p = 0xff;
     mir1_ok = 1;
     LOG("  left mirror mir1 at (%d,%d): glass pixels %d", mt_sx, mt_sy, nlglass);
+}
+
+// ---- native-resolution mirror: nfs2glide.dll does the save and restore on the GPU ----
+// The LFB copies above work in 640x480 pixels; scaled up they don't line up with the art's edges. When
+// nfs2glide.dll is there, it gets a mask of the mirror area once per build and does both steps at the
+// render size. The mask is the glass grown by one art pixel into pixels the dash or a frame covers, so
+// the filtered edge of the frame shows mirror behind it, not the forward view. Values: 0 forward view,
+// 2 mirror, 3 glass left of the view (the view's left column), 4 McLaren F1 left mirror. Without
+// nfs2glide.dll (the 3dfx card on Windows 98) nothing changes.
+typedef int (__cdecl *mir_mask_fn)(int, int, int, int, const u8 *, int);
+typedef int (__cdecl *mir_step_fn)(void);
+static mir_mask_fn g_mmask;
+static mir_step_fn g_msave, g_mrest;
+static int g_mfound;                // 0 not looked yet, 1 found, -1 not there
+static int mir_gpu;                 // the mask was taken: save and restore on the GPU
+static int mir_gpu_now;             // saved on the GPU this frame
+static u8  gmask[640 * MIR_H];
+
+static int shp_px(const u8 *s, int x0, int y0, int sx, int sy)      // shape pixel at screen sx, sy (0xff off it)
+{
+    if (!s) return 0xff;
+    int w = (int)sh_w(s), h = (int)sh_h(s), x = sx - x0, y = sy - y0;
+    if (x < 0 || y < 0 || x >= w || y >= h) return 0xff;
+    return s[16 + y * w + x];
+}
+
+static int covered(int sx, int sy)                                  // drawn over by the dash or a mirror frame
+{
+    if (sx < 0 || sy < 0 || sx >= 640 || sy >= 480) return 0;
+    if (dashshp[16 + sy * 640 + sx] != 0xff) return 1;
+    if (shp_px(mirshp, mf_x, mf_y, sx, sy) != 0xff) return 1;
+    return mir1_ok && shp_px(mir1shp, m1_x, m1_y, sx, sy) != 0xff;
+}
+
+static void mirror_gpu_prep(void)
+{
+    mir_gpu = 0;
+    if (!mir_ok) return;
+    if (!g_mfound) {
+        HMODULE h = GetModuleHandleA("nfs2glide.dll");
+        if (h) {
+            g_mmask = (mir_mask_fn)GetProcAddress(h, "nfs2glide_mirror_mask");
+            g_msave = (mir_step_fn)GetProcAddress(h, "nfs2glide_mirror_save");
+            g_mrest = (mir_step_fn)GetProcAddress(h, "nfs2glide_mirror_restore");
+        }
+        g_mfound = g_mmask && g_msave && g_mrest ? 1 : -1;
+    }
+    if (g_mfound < 0) return;           // LFB copies as before (no log line: the equivalence tests compare them)
+    int x0 = mir1_ok ? 0 : mir_x - mpad, w = mir_x + MIR_W - x0;
+    ult_memset(gmask, 0, sizeof gmask);
+    for (int r = 0; r < MIR_H; r++)
+        for (int x = x0; x < x0 + w; x++) {
+            int c = x - mir_x, v = 0;
+            if (c >= 0) v = mmask[r * MIR_W + c] ? 2 : 0;
+            else if (c >= -mpad) v = pmask[r * MAXPAD + c + mpad] ? 3 : 0;
+            else if (mir1_ok && x < MIR_W) v = lmask[r * MIR_W + x] ? 4 : 0;
+            gmask[r * w + x - x0] = (u8)v;
+        }
+    // grow each region's glass by one pixel into covered pixels of the same region
+    int grown = 0;
+    for (int r = 0; r < MIR_H; r++)
+        for (int x = x0; x < x0 + w; x++) {
+            if (gmask[r * w + x - x0] || !covered(x, mir_y + r)) continue;
+            int c = x - mir_x, reg = c >= 0 ? 2 : c >= -mpad ? 3 : (mir1_ok && x < MIR_W) ? 4 : 0;
+            if (!reg) continue;
+            int hit = 0;
+            for (int dy = -1; dy <= 1 && !hit; dy++)
+                for (int dx = -1; dx <= 1 && !hit; dx++) {
+                    int rr = r + dy, xx = x + dx;
+                    if (rr < 0 || rr >= MIR_H || xx < x0 || xx >= x0 + w) continue;
+                    if (gmask[rr * w + xx - x0] == reg) hit = 1;
+                }
+            if (hit) { gmask[r * w + x - x0] = (u8)(reg | 0x80); grown++; }
+        }
+    for (int i = 0; i < w * MIR_H; i++) gmask[i] &= 0x7f;
+    mir_gpu = g_mmask(x0, mir_y, w, MIR_H, gmask, mir_x);
+    LOG("  mirror: native resolution %s (mask %dx%d at (%d,%d), %d pixels grown under the frame)",
+        mir_gpu ? "on" : "refused, LFB copies", w, MIR_H, x0, mir_y, grown);
 }
 
 static void mirror_tiles(void)
@@ -781,6 +923,7 @@ static void mir1_tiles(void)
 
 static void mirror_restore(void)
 {
+    if (mir_gpu_now) { mir_gpu_now = 0; g_mrest(); return; }   // native resolution, on the GPU
     thrash_lfbread(mir_x, mir_y, MIR_W, MIR_H, mbuf);
     mirror_pad_fill();
     if (mir1_ok) {
@@ -793,10 +936,13 @@ static void mirror_restore(void)
 }
 
 // ---- build (first cockpit frame after race setup) ----
+extern "C" void ult_io_report(const char *what);
 static void dash_build(void)
 {
+    ult_io_report("race load");
     mt_ts = 256;
     ncaps = ngear = dig_ok = white_ok = mir_ok = nmirf = ncover = nhd = nmir1 = mir1_ok = 0;
+    mir_gpu = mir_gpu_now = 0;
     state = 3;
     ntiles = 0;
     wheel_tiles_ok = wheel_all = 0;
@@ -805,6 +951,7 @@ static void dash_build(void)
     reason = 1;
     if (d[0] != 0x7b || sh_w(d) != 640 || sh_h(d) != 480) goto fail;
     if (cartype == RECOL_CAR) recolour(palshp);         // car 5: dash palette to the car's paint
+    mirror_drop();                                       // widescreen: per car, below the top bar
     mirror_prep();                                       // punches glass out of the dash before tiling
     mir1_prep();
     mt_sx = mt_sy = 0;
@@ -828,6 +975,7 @@ static void dash_build(void)
     digital_setup();
     mirror_tiles();
     mir1_tiles();
+    mirror_gpu_prep();
     hd_tiles();
     mt_ts = 256;
     // ---- wheel: every frame the same size; tiles never skipped ----
@@ -1065,6 +1213,9 @@ static void dash_setup(void)
 // ---- race end: free the dash files ----
 // The 3dfx game still calls the cockpit's race-end unload, but its body was emptied. Without this,
 // every race leaked the dash file (about 1.1 to 1.4 MB) until a later race load ran out of memory.
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+void ult_wide_race_end(void);   // wide.cpp: render pool peak of the race
+#endif
 extern "C" void ult_dash_unload(void)
 {
     ULT_WHERE("dash unload");
@@ -1073,6 +1224,7 @@ extern "C" void ult_dash_unload(void)
 #if defined(ULT_DEBUG) && !defined(ULT_TEST)
     s_in_race = 0;
     s_unload_tick = GetTickCount(); s_unloaded = 1;
+    ult_wide_race_end();
 #endif
     state = 0;                                  // nothing may use the files from here on
     mir_ok = 0;
@@ -1085,10 +1237,14 @@ extern "C" void ult_dash_unload(void)
 
 // ---- every frame, before the HUD ----
 static void dash_draw(void);
+extern "C" int ult_wide_cockpit_begin(void);
+extern "C" void ult_wide_cockpit_end(void);
 extern "C" void ult_dash_draw(void)
 {
     ULT_WHERE("dash draw");
+    int wide = ult_wide_cockpit_begin();        // widescreen: the cockpit's own layer (wide.cpp); 0 otherwise
     dash_draw();
+    if (wide) ult_wide_cockpit_end();
     ULT_WHERE(0);
 }
 
@@ -1146,7 +1302,8 @@ extern "C" void ult_mirror_pos(int *ox, int *oy, int *oz)
     ULT_WHERE("mirror position");
     *ox = mir_x - MIR_X0;
     *oy = mir_y - MIR_Y0;
-    thrash_lfbread(mir_x, mir_y, MIR_W, MIR_H, sbuf);
+    mir_gpu_now = mir_gpu && g_msave();        // native resolution: saved on the GPU
+    if (!mir_gpu_now) thrash_lfbread(mir_x, mir_y, MIR_W, MIR_H, sbuf);
     mir_fresh = 1;
     ULT_WHERE(0);
 }
@@ -1159,6 +1316,8 @@ extern "C" void ult_mirror_rect(int *xy)
 }
 
 extern "C" int ult_mirror_active(void) { return mirror_active(); }
+// the dash is drawn this frame (cockpit camera, one player, built), for the widescreen drop-down
+extern "C" int ult_dash_shown(void) { return state == 2 && GAME_U32(G_SPLIT) != 1 && GAME_U8(G_CAMMODE0) == 0; }
 
 // ---- hook entry stubs (register interfaces of the patched sites) ----
 volatile u32 g_fn_border = G_BORDER;

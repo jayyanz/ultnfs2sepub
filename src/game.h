@@ -34,6 +34,10 @@
 #define G_IAT_SETFILTER         0x4c4574u
 #define G_IAT_GLOBALMEMSTATUS   0x4c450cu   // GlobalMemoryStatus (Windows 11 compatibility, compat.cpp)
 #define G_IAT_DISKFREESPACE     0x4c44a8u   // GetDiskFreeSpaceA (Windows 11 compatibility, compat.cpp)
+#define G_IAT_CREATEFILE        0x4c4430u   // CreateFileA (debug, Windows 11: file timing, compat.cpp)
+#define G_IAT_WRITEFILE         0x4c45b8u   // WriteFile (debug, Windows 11: file timing)
+#define G_IAT_READFILE          0x4c4534u   // ReadFile (debug, Windows 11: file timing)
+#define G_IAT_OVERLAPPEDRESULT  0x4c44e4u   // GetOverlappedResult (debug, Windows 11: file timing)
 #define G_IAT_WAITSINGLE        0x4c45acu   // WaitForSingleObject (Windows 11: exit wait at 0x42ee01, compat.cpp)
 #define G_IAT_POSTMESSAGE       0x4c43dcu   // PostMessageA (USER32; debug log of the DirectDraw messages, compat.cpp)
 #define G_IAT_TERMINATETHREAD   0x4c457cu   // TerminateThread (Windows NT: does nothing, compat.cpp)

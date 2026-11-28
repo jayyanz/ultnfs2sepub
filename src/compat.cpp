@@ -512,6 +512,152 @@ static int hide_network(void)
     return 1;
 }
 
+#ifdef ULT_DEBUG
+// ---- debug: file timing (jayyanz, 26 Nov 2026: race loading got slow) ----
+// Every file the game opens, and the time it spends opening, reading and waiting for reads, is added up
+// per file; ult_io_report logs the totals since the last report (at each race's first frame) with the
+// slowest files, so a slow load shows whether the time went to file reads (a slow drive) or elsewhere.
+enum { IO_NAMES = 96, IO_HANDLES = 64 };
+struct IoName { char name[64]; u32 opens, reads, bytes, ms, writes, wbytes, wms; };
+static IoName g_io[IO_NAMES];
+static int g_nio;
+static HANDLE g_ioh[IO_HANDLES]; static int g_ioi[IO_HANDLES];
+static u32 g_io_write_ms, g_io_wbytes, g_io_writes;
+static u32 g_io_t0, g_io_open_ms, g_io_read_ms, g_io_wait_ms, g_io_bytes, g_io_reads;
+static volatile long g_io_lock; static int g_io_cs_ok;   // a spin lock (no new imports: the Windows 98 guard)
+static void io_lock(void) { while (__sync_lock_test_and_set(&g_io_lock, 1)) { } }
+static void io_unlock(void) { __sync_lock_release(&g_io_lock); }
+static HANDLE (WINAPI *g_real_cfa)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+static BOOL (WINAPI *g_real_rf)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
+static BOOL (WINAPI *g_real_wf)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED);
+static BOOL (WINAPI *g_real_gor)(HANDLE, LPOVERLAPPED, LPDWORD, BOOL);
+
+static int io_slot(HANDLE h)
+{
+    for (int i = 0; i < IO_HANDLES; i++) if (g_ioh[i] == h) return g_ioi[i];
+    return -1;
+}
+
+static HANDLE WINAPI hook_cfa(LPCSTR name, DWORD acc, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD fl, HANDLE tmpl)
+{
+    DWORD t = GetTickCount();
+    HANDLE h = g_real_cfa(name, acc, share, sa, disp, fl, tmpl);
+    DWORD dt = GetTickCount() - t;
+    if (!g_io_cs_ok || !name) return h;
+    io_lock();
+    g_io_open_ms += dt;
+    const char *b = name;                               // the file name without its folder
+    for (const char *q = name; *q; q++) if (*q == '\\' || *q == '/' || *q == ':') b = q + 1;
+    int k = -1;
+    for (int i = 0; i < g_nio; i++) {
+        const char *x = g_io[i].name, *y = b;
+        while (*x && (*x | 32) == (*y | 32)) { x++; y++; }
+        if (!*x && !*y) { k = i; break; }
+    }
+    if (k < 0 && g_nio < IO_NAMES) {
+        k = g_nio++;
+        int n = 0;
+        while (b[n] && n < 63) { g_io[k].name[n] = b[n]; n++; }
+        g_io[k].name[n] = 0;
+    }
+    if (k >= 0) {
+        g_io[k].opens++; g_io[k].ms += dt;
+        if (h != INVALID_HANDLE_VALUE) {
+            static int next;
+            int s = -1;
+            for (int i = 0; i < IO_HANDLES; i++) if (g_ioh[i] == h) s = i;
+            if (s < 0) { s = next; next = (next + 1) % IO_HANDLES; }
+            g_ioh[s] = h; g_ioi[s] = k;
+        }
+    }
+    io_unlock();
+    return h;
+}
+
+static void io_add(HANDLE h, DWORD dt, DWORD bytes, int wait)
+{
+    if (!g_io_cs_ok) return;
+    io_lock();
+    if (wait) g_io_wait_ms += dt; else { g_io_read_ms += dt; g_io_reads++; }
+    g_io_bytes += bytes;
+    int k = io_slot(h);
+    if (k >= 0) { g_io[k].ms += dt; g_io[k].bytes += bytes; if (!wait) g_io[k].reads++; }
+    io_unlock();
+}
+
+static BOOL WINAPI hook_rf(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
+{
+    DWORD t = GetTickCount();
+    BOOL r = g_real_rf(h, buf, n, got, ov);
+    io_add(h, GetTickCount() - t, r && got && !ov ? *got : 0, 0);
+    return r;
+}
+
+static BOOL WINAPI hook_wf(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
+{
+    DWORD t = GetTickCount();
+    BOOL r = g_real_wf(h, buf, n, put, ov);
+    DWORD dt = GetTickCount() - t;
+    if (g_io_cs_ok) {
+        io_lock();
+        g_io_write_ms += dt; g_io_wbytes += n; g_io_writes++;
+        int k = io_slot(h);
+        if (k >= 0) { g_io[k].wms += dt; g_io[k].wbytes += n; g_io[k].writes++; }
+        io_unlock();
+    }
+    return r;
+}
+
+static BOOL WINAPI hook_gor(HANDLE h, LPOVERLAPPED ov, LPDWORD got, BOOL wait)
+{
+    DWORD t = GetTickCount();
+    BOOL r = g_real_gor(h, ov, got, wait);
+    io_add(h, GetTickCount() - t, r && got ? *got : 0, 1);
+    return r;
+}
+
+extern "C" void ult_io_report(const char *what)
+{
+    if (!g_io_cs_ok) return;
+    io_lock();
+    DWORD span = g_io_t0 ? GetTickCount() - g_io_t0 : 0;
+    ult_log("files, %s: %lu ms since the last report (menus included); opening %lu ms, reading %lu ms (%lu reads), waiting for reads %lu ms; %lu KB; writing %lu ms (%lu writes, %lu KB)",
+            what, (unsigned long)span, (unsigned long)g_io_open_ms, (unsigned long)g_io_read_ms, (unsigned long)g_io_reads,
+            (unsigned long)g_io_wait_ms, (unsigned long)(g_io_bytes / 1024), (unsigned long)g_io_write_ms,
+            (unsigned long)g_io_writes, (unsigned long)(g_io_wbytes / 1024));
+    for (int n = 0; n < 6; n++) {                       // the slowest files
+        int best = -1;
+        for (int i = 0; i < g_nio; i++)               // by time, then by bytes moved
+            if ((g_io[i].bytes || g_io[i].wbytes) && (best < 0 || g_io[i].ms + g_io[i].wms > g_io[best].ms + g_io[best].wms ||
+                (g_io[i].ms + g_io[i].wms == g_io[best].ms + g_io[best].wms && g_io[i].bytes + g_io[i].wbytes > g_io[best].bytes + g_io[best].wbytes))) best = i;
+        if (best < 0) break;
+        ult_log("  %s: opened %lu times; reading %lu ms (%lu reads, %lu KB); writing %lu ms (%lu writes, %lu KB)", g_io[best].name,
+                (unsigned long)g_io[best].opens, (unsigned long)g_io[best].ms, (unsigned long)g_io[best].reads,
+                (unsigned long)(g_io[best].bytes / 1024), (unsigned long)g_io[best].wms, (unsigned long)g_io[best].writes,
+                (unsigned long)(g_io[best].wbytes / 1024));
+        g_io[best].ms = 0; g_io[best].wms = 0; g_io[best].bytes = g_io[best].wbytes = 0;
+    }
+    for (int i = 0; i < g_nio; i++) { g_io[i].ms = g_io[i].wms = 0; g_io[i].opens = g_io[i].reads = g_io[i].bytes = g_io[i].writes = g_io[i].wbytes = 0; }
+    g_io_t0 = GetTickCount(); g_io_open_ms = g_io_read_ms = g_io_wait_ms = g_io_bytes = g_io_reads = 0;
+    g_io_write_ms = g_io_wbytes = g_io_writes = 0;
+    io_unlock();
+}
+
+static int io_hooks(void)
+{
+    g_io_t0 = GetTickCount(); g_io_cs_ok = 1;
+    int n = hook(G_IAT_CREATEFILE, "CreateFileA", (void *)hook_cfa, (void **)&g_real_cfa);
+    n += hook(G_IAT_READFILE, "ReadFile", (void *)hook_rf, (void **)&g_real_rf);
+    n += hook(G_IAT_OVERLAPPEDRESULT, "GetOverlappedResult", (void *)hook_gor, (void **)&g_real_gor);
+    n += hook(G_IAT_WRITEFILE, "WriteFile", (void *)hook_wf, (void **)&g_real_wf);
+    return n;
+}
+#else
+extern "C" void ult_io_report(const char *) {}
+#endif
+
+int ult_wide_apply(void);   // wide.cpp
+
 void ult_compat_apply(void)
 {
     static int done;
@@ -544,11 +690,13 @@ void ult_compat_apply(void)
     total++;
 #endif
     g_nt_exit = 1;
+    ult_log("compat: widescreen, %d of 13 view and horizon calls hooked (Hor+ through nfs2glide.dll)", ult_wide_apply());
     ult_log("compat: %d of 7 input fixes (Alt+F4 quits; lock keys left alone; mouse buffer overflow accepted; menu stick at 30%%; menu stick read every frame; force jolt hold-off; SDL gamepads through nfs2input.dll)", input_fixes());
     if (hide_network()) ult_log("compat: modem, serial link and network hidden from the game type choices (no IPX on Windows NT)");
 #ifdef ULT_DEBUG
     if (hook_in("USER32.DLL", G_IAT_POSTMESSAGE, "PostMessageA", (void *)hook_pma, (void **)&g_real_pma))
         ult_log("compat: PostMessageA hooked (debug log of messages 0x464 and 0x468)");
+    ult_log("compat: %d of 4 file imports timed (debug)", io_hooks());
 #endif
     ult_log("compat: Windows NT, %d of %d imports hooked (memory and disk space capped at 1 GB; EACSND.DLL -> nfs2snd.dll; exit waits limited; game threads not killed; exit ends the process directly)", n, total);
 }

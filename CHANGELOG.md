@@ -1,5 +1,37 @@
 # Changelog
 
+## v6 (Release 6): to be released
+
+Widescreen on Windows 11. Not tested on Windows 95 and 98 (use v4.1 there if anything goes wrong).
+Full notes: [`docs/release-notes-v6.md`](docs/release-notes-v6.md).
+
+**Added**
+- Windows 11: Hor+ widescreen on any screen or window wider than 4:3 (16:10 to 32:9 and between), on
+  by default; `Widescreen=0` gives the 4:3 picture with side bars. The horizon reaches both edges;
+  countdown lights, flat 2D pictures and the weather (rain, snow, drops on the screen) keep their
+  shape; split screen, replays and the pause screen wide; menus, loading screens and movies 4:3 with
+  side bars.
+- Windows 11: the top HUD bar across the whole width, the record box and map in the bottom corners;
+  `HudScale` (0.25 to 2.0) sizes the HUD, in 4:3 too.
+- Windows 11: the cockpit view across the whole width (`CockpitView=cropped`, the default) or 4:3 with
+  side bars while the other views stay wide (`CockpitView=4:3`).
+- Windows 11: the cockpit mirror at the screen's own resolution; placed clear of the top bar per car
+  and screen shape (`MirrorBelowHud=1`); the Ford Mustang shows the 3dfx mirror box at 21:9 and wider.
+- Debug build: Page Up steps through test screen shapes; render pool peak, mirror placement and file
+  time per race load in the logs; `CockpitRaise` for testing the cropped cockpit's eye position.
+- README: Widescreen; install on a local drive.
+
+**Changed**
+- README and release notes: v6 is not tested on Windows 95 and 98; Windows 98 users are pointed to
+  v4.1.
+
+**Fixed**
+- Windows 11: a thin strip of the picture between the top bar's panels and their outline (Glide lines
+  drawn half a pixel off the row a 3dfx card fills), in 4:3 too.
+- Windows 11: the cockpit mirror's surroundings softer than the scene at high resolutions.
+- Windows 11: after starting in a window, Alt+Enter to full screen kept the window's size for the
+  picture; it is now laid out from the full screen's real size.
+
 ## v4.1 (Release 4.1): released 22 Nov 2026
 
 Controller rumble on Windows 11. Full notes: [`docs/release-notes-v4.1.md`](docs/release-notes-v4.1.md).

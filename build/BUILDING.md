@@ -64,12 +64,12 @@ same SHA-1. Check a fresh build against the SHA-1s in that release's notes.
 
 ## The Windows 11 DLLs
 
-    ULT_VER="v4.1 (Release 4.1)" tools/wrapper/build_nfs2glide.sh                # out/nfs2glide/nfs2glide.dll
-    ULT_VER="v4.1 (Release 4.1)" ULT_DEBUG=1 tools/wrapper/build_nfs2glide.sh    # out/nfs2glide_debug/ (nfs2glide.log)
-    ULT_VER="v4.1 (Release 4.1)" tools/wrapper/build_nfs2snd.sh                  # out/nfs2snd/nfs2snd.dll
-    ULT_VER="v4.1 (Release 4.1)" ULT_DEBUG=1 tools/wrapper/build_nfs2snd.sh      # out/nfs2snd_debug/ (nfs2snd.log)
-    ULT_VER="v4.1 (Release 4.1)" tools/wrapper/build_nfs2input.sh                # out/nfs2input/nfs2input.dll
-    ULT_VER="v4.1 (Release 4.1)" ULT_DEBUG=1 tools/wrapper/build_nfs2input.sh    # out/nfs2input_debug/ (nfs2input.log)
+    ULT_VER="v6 (Release 6)" tools/wrapper/build_nfs2glide.sh                # out/nfs2glide/nfs2glide.dll
+    ULT_VER="v6 (Release 6)" ULT_DEBUG=1 tools/wrapper/build_nfs2glide.sh    # out/nfs2glide_debug/ (nfs2glide.log)
+    ULT_VER="v6 (Release 6)" tools/wrapper/build_nfs2snd.sh                  # out/nfs2snd/nfs2snd.dll
+    ULT_VER="v6 (Release 6)" ULT_DEBUG=1 tools/wrapper/build_nfs2snd.sh      # out/nfs2snd_debug/ (nfs2snd.log)
+    ULT_VER="v6 (Release 6)" tools/wrapper/build_nfs2input.sh                # out/nfs2input/nfs2input.dll
+    ULT_VER="v6 (Release 6)" ULT_DEBUG=1 tools/wrapper/build_nfs2input.sh    # out/nfs2input_debug/ (nfs2input.log)
 
 - `ULT_VER` is the version text built into the DLL. Use the release's own text, as above, to get the
   release's SHA-1s; without it the scripts use `git describe` (or `dev` outside a git checkout).
