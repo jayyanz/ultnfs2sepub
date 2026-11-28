@@ -65,7 +65,12 @@ static int cfg_int(const char *ini, const char *key, int def)
  * largest size that fits (1440x1080 on a 1920x1080 desktop), vsync on, at most 60 frames a second.
  * Every build reads nfs2glide.ini [glide] next to the DLL:
  *   Windowed=1      a normal window (for debugging), client size Width x Height (default 1280x960)
- *   VSync=0         no vsync (own 60 frames a second pacing only)
+ *   VSync=0         vsync off (tearing allowed where Windows offers it), own frame pacing only
+ *   VSync=2         variable refresh (G-Sync, FreeSync): own frame pacing, the screen follows each frame
+ *   FrameLimit=60   frames a second at most: 60 (default) or 64 (the game's own rate, its most)
+ *   RenderHeight=0  the height the game is drawn at (0: the screen's; 480 the game's own), scaled to the screen
+ *   Anisotropic=8   sharper stretched textures in the 3D view (0 off, 2 to 16)
+ *   CRT=1           CRT filter (Hyllian's, MIT) on the 480-line picture; IntegerScale=1 whole multiples only
  * The debug build also reads the other overrides below. */
 static void load_config(void)
 {
@@ -92,7 +97,39 @@ static void load_config(void)
     G.cfg_mirror_drop = cfg_int(ini, "MirrorBelowHud", 1) != 0;   /* per car in glide2x.dll (jayyanz, 26 Nov 2026) */
     G.cfg_ck_raise = 100;                  /* 100 for every car (jayyanz, 22 Nov 2026); CockpitRaise: debug only */
     G.cfg_windowed = cfg_int(ini, "Windowed", 0) != 0;
-    G.cfg_vsync = cfg_int(ini, "VSync", 1) != 0;
+    G.cfg_vsync = cfg_int(ini, "VSync", 1);       /* 0 off, 1 on (as v6), 2 variable refresh */
+    /* FrameLimit (Release 7, jayyanz 28 Nov 2026): 60 the default (as v6), or 64, the most the game makes
+     * (64 simulation steps a second, a picture after nearly each); more would only repeat pictures */
+    G.cfg_fps_limit = cfg_int(ini, "FrameLimit", 60);
+    if (G.cfg_fps_limit > 64) G.cfg_fps_limit = 64;
+    if (G.cfg_fps_limit < 30) G.cfg_fps_limit = 60;
+    /* RenderHeight (Release 7): the height the game is drawn at, then scaled to the screen; 0 (default) the
+     * screen's own; 480 the game's own resolution; any height from 480 up */
+    G.cfg_render_h = cfg_int(ini, "RenderHeight", 0);
+    if (G.cfg_render_h < FB_H) G.cfg_render_h = 0;
+    /* CRT=1 (Release 7): Hyllian's CRT filter (crt_hyllian.h, MIT) on the 480-line picture (RenderHeight
+     * 480 unless set). IntegerScale=1: the picture scaled by whole multiples only, sharp pixels. The Crt*
+     * values are for tuning the look and are read by every build; absent or empty keeps the defaults (the shader's own). */
+    /* Anisotropic (Release 7): 0 off (default), or 2 to 16 samples along stretched textures in the main 3D
+     * view; 2D art, HUD, map and the cockpit are never filtered this way */
+    G.cfg_aniso = cfg_int(ini, "Anisotropic", 0);
+    if (G.cfg_aniso < 2) G.cfg_aniso = 0;
+    if (G.cfg_aniso > 16) G.cfg_aniso = 16;
+    G.cfg_fov = cfg_int(ini, "FieldOfView", 90);          /* across a 4:3 picture; the game's is 90 */
+    if (G.cfg_fov < 70 || G.cfg_fov > 110) G.cfg_fov = 90;
+    G.cfg_crt = cfg_int(ini, "CRT", 0) != 0;
+    G.cfg_int_scale = cfg_int(ini, "IntegerScale", 0) != 0;
+    {
+        static const char *const k[9] = { "CrtMask", "CrtScanlines", "CrtBeamMin", "CrtBeamMax", "CrtBoost",
+                                          "CrtGammaIn", "CrtGammaOut", "CrtLayout", "CrtFilter" };
+        static const float def[9] = { 0.55f, 0.85f, 0.95f, 1.30f, 2.50f, 2.4f, 2.0f, -1.0f, 0.0f };
+        int i;
+        for (i = 0; i < 9; i++) {
+            GetPrivateProfileStringA("glide", k[i], "", buf, sizeof buf, ini);
+            G.crt_p[i] = buf[0] ? (float)atof(buf) : def[i];
+        }
+    }
+    if (G.cfg_vsync < 0 || G.cfg_vsync > 2) G.cfg_vsync = 1;
     if (G.cfg_windowed) {                  /* window size; full screen always uses the desktop */
         G.cfg_width = cfg_int(ini, "Width", 0);
         G.cfg_height = cfg_int(ini, "Height", 0);
@@ -103,7 +140,6 @@ static void load_config(void)
     G.cfg_ck_raise = cfg_int(ini, "CockpitRaise", 100);   /* eye position in the cropped cockpit (debug) */
     if (G.cfg_ck_raise < 0) G.cfg_ck_raise = 0;
     if (G.cfg_ck_raise > 100) G.cfg_ck_raise = 100;
-    G.cfg_fps_limit = cfg_int(ini, "FrameLimit", 60);
     G.cfg_linear = cfg_int(ini, "LinearScaling", 1);
     G.cfg_menu_linear = cfg_int(ini, "LinearLfb", 1);
     G.cfg_cull_invert = cfg_int(ini, "CullInvert", 0);
@@ -379,6 +415,14 @@ static void hud_clamp(GVtx *v)
 __declspec(dllexport) int nfs2glide_wide_k(void)
 {
     return G.wide ? (int)(G.box_k * 65536.0f + 0.5f) : 0x10000;
+}
+
+/* nfs2glide_fov: the race view's angle across a 4:3 picture in degrees (FieldOfView, 70 to 110; 90 the
+ * game's own). glide2x.dll scales the one-player main view's projection by tan(45) / tan(fov / 2); wider
+ * screens add to the sides as before (Hor+). */
+__declspec(dllexport) int nfs2glide_fov(void)
+{
+    return G.cfg_fov;
 }
 
 /* nfs2glide_cockpit_oy: the cockpit drop-down's offset (16.16 Glide y units, 0 or less), so glide2x.dll

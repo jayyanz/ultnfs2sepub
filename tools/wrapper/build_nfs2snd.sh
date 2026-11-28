@@ -10,8 +10,8 @@ CC=${CC:-i686-w64-mingw32-gcc}
 # the debug build's source paths are made relative, so it is the same DLL from any folder
 if [ -n "$ULT_DEBUG" ]; then OPT="-O1 -g -fno-omit-frame-pointer -fdebug-prefix-map=$(pwd)=."; STRIP=""; else OPT="-O2"; STRIP="-s"; fi
 # ULT_VER: fixed version text for release builds, so the release DLLs can be rebuilt exactly
-# (for example ULT_VER="v6 (Release 6)" for Release 6; build/BUILDING.md)
-VER="${ULT_VER:-v6 $(git describe --always --dirty 2>/dev/null || echo dev)}"
+# (for example ULT_VER="v7 (Release 7)" for Release 7; build/BUILDING.md)
+VER="${ULT_VER:-v7 $(git describe --always --dirty 2>/dev/null || echo dev)}"
 $CC $OPT -Wall ${ULT_DEBUG:+-DULT_DEBUG} -DNFS2_VERSION_LINE="\"$VER${ULT_DEBUG:+ debug}\"" -static-libgcc -shared \
     -o $OUT/nfs2snd.dll src/nfs2snd/nfs2snd.c src/nfs2snd/nfs2snd.def -Wl,--no-insert-timestamp $STRIP
 echo "built $OUT/nfs2snd.dll"

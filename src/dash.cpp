@@ -921,9 +921,18 @@ static void mir1_tiles(void)
     nmir1 = 0;
 }
 
-static void mirror_restore(void)
+// returns 0 when the mirror could not be put on its glass this frame (the dash then covers the glass)
+static int mirror_restore(void)
 {
-    if (mir_gpu_now) { mir_gpu_now = 0; g_mrest(); return; }   // native resolution, on the GPU
+    if (mir_gpu_now) {                          // native resolution, on the GPU
+        mir_gpu_now = 0;
+        if (g_mrest()) return 1;
+        // refused (the render size changed since the save, for example at Alt+Enter): no forward view was
+        // kept for the LFB copies, so this frame shows the dash over the glass instead of the mirror
+        static int logged;
+        if (!logged++) LOG("mirror: restore refused by nfs2glide.dll, dash over the glass for that frame");
+        return 0;
+    }
     thrash_lfbread(mir_x, mir_y, MIR_W, MIR_H, mbuf);
     mirror_pad_fill();
     if (mir1_ok) {
@@ -933,6 +942,7 @@ static void mirror_restore(void)
     }
     for (int i = 0; i < MIR_W * MIR_H; i++) if (!mmask[i]) mbuf[i] = sbuf[i];
     thrash_lfbwrite(mir_x, mir_y, MIR_W, MIR_H, mbuf);
+    return 1;
 }
 
 // ---- build (first cockpit frame after race setup) ----
@@ -1237,6 +1247,7 @@ extern "C" void ult_dash_unload(void)
 
 // ---- every frame, before the HUD ----
 static void dash_draw(void);
+extern "C" int ult_wide_active(void);
 extern "C" int ult_wide_cockpit_begin(void);
 extern "C" void ult_wide_cockpit_end(void);
 extern "C" void ult_dash_draw(void)
@@ -1257,7 +1268,12 @@ static void dash_draw(void)
         last_hook = key;
         LOG("hook: state=%d cammode=%d split=%d", state, (u32)GAME_U8(G_CAMMODE0), GAME_U32(G_SPLIT));
     }
-    if (state == 1) dash_build();
+    if (state == 1) {
+        dash_build();
+        // widescreen: this frame's 3D view was set up before the dash existed (no drop-down, no cockpit
+        // layer), so the dash is first drawn on the next frame, in its own layer
+        if (ult_wide_active()) return;
+    }
     if (state != 2 || GAME_U32(G_SPLIT) == 1 || GAME_U8(G_CAMMODE0) != 0) return;
     if (!drawn) {
         drawn = 1;
@@ -1268,7 +1284,7 @@ static void dash_draw(void)
     }
     thrash_clip(0, 0, 640, 480);
     thrash_setstate(ST_DEPTH, 0);
-    if (mir_now) mirror_restore();              // the forward view back around the glass
+    if (mir_now && !mirror_restore()) mir_now = 0;   // the forward view back around the glass
     draw_tiles(tiles, ndash);
     if (!mir_now && ncover) draw_tiles(&tiles[cover_first], ncover);   // dash under the glass
     if (nhd) draw_tiles(&tiles[hd_first], nhd);                         // Lotus GT1 body panels

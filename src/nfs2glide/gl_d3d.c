@@ -19,8 +19,10 @@
  */
 #include "gl_internal.h"
 #include "gl_shaders.h"
+#include "crt_hyllian.h"
 #include <d3dcompiler.h>
 #include <dwmapi.h>
+#include <dxgi1_5.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -40,6 +42,9 @@ static int front_idx;                  /* which rt_* is the Glide front buffer *
 
 static ID3D11VertexShader *vs_main, *vs_full;
 static ID3D11PixelShader *ps_main, *ps_clear, *ps_lfb, *ps_readback, *ps_present, *ps_overlay, *ps_mirror;
+static ID3D11PixelShader *ps_crt;           /* CRT=1 (crt_hyllian.h); NULL if it did not compile */
+static ID3D11VertexShader *vs_crt;
+static ID3D11Buffer *cb_crt;
 static ID3D11InputLayout *layout;
 static ID3D11Buffer *vb, *cb_main, *cb_util;
 static ID3D11RasterizerState *rs;
@@ -112,6 +117,26 @@ static ID3DBlob *compile(const char *src, const char *entry, const char *target)
     return code;
 }
 
+/* the CRT filter: its own file and constant buffer (CRT=1, or the debug key); CRT off if it fails */
+static int crt_create(void)
+{
+    D3D11_BUFFER_DESC bd;
+    ID3D10Blob *b;
+    if (ps_crt) return 1;
+    if ((b = compile(k_hlsl_crt, "vs_full", "vs_4_0"))) {
+        ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &vs_crt); REL(b);
+    }
+    if ((b = compile(k_hlsl_crt, "ps_crt", "ps_4_0"))) {
+        ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &ps_crt); REL(b);
+    }
+    memset(&bd, 0, sizeof bd);
+    bd.ByteWidth = 64; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    ID3D11Device_CreateBuffer(dev, &bd, NULL, &cb_crt);
+    if (!ps_crt || !vs_crt || !cb_crt) { glog("CRT filter: shader not available, CRT off"); REL(ps_crt); REL(vs_crt); REL(cb_crt); G.cfg_crt = 0; return 0; }
+    return 1;
+}
+
 static int create_shaders(void)
 {
     ID3DBlob *b;
@@ -141,6 +166,7 @@ static int create_shaders(void)
     UTIL("ps_overlay", "ps_4_0", Pixel, &ps_overlay);
     UTIL("ps_mirror", "ps_4_0", Pixel, &ps_mirror);
 #undef UTIL
+    if (G.cfg_crt) crt_create();
     if (!layout) glog("ERROR: input layout not created");
     return vs_main && ps_main && layout && vs_full && ps_clear && ps_lfb && ps_readback && ps_present;
 }
@@ -265,6 +291,13 @@ static void picture_area(int ow, int oh, int *x, int *y, int *w, int *h)
     else { *h = (int)(((long long)ow * ad + an / 2) / an); *y = (oh - *h) / 2; }
 }
 
+/* the internal height asked for: RenderHeight, or 480 for the CRT filter when RenderHeight is not set */
+static int render_height(void)
+{
+    if (G.cfg_render_h > 0) return G.cfg_render_h;
+    return G.cfg_crt ? FB_H : 0;
+}
+
 static void compute_layout(void)
 {
     int px, py, pw, ph;
@@ -276,6 +309,15 @@ static void compute_layout(void)
     else {
         fit43(w, h, &G.rt_w, &G.rt_h);
         if (G.rt_w < FB_W) { G.rt_w = FB_W; G.rt_h = FB_H; }
+    }
+    /* RenderHeight (Release 7): draw at fewer lines than the screen, same shape, scaled up at present;
+     * 480 is the game's own resolution. 0 (the default) or the screen's height or more: the screen's size */
+    {
+        int rh = render_height();
+        if (rh >= FB_H && rh < G.rt_h) {
+            G.rt_w = (int)(((long long)G.rt_w * rh + G.rt_h / 2) / G.rt_h);
+            G.rt_h = rh;
+        }
     }
     G.sx = (float)G.rt_w / FB_W;
     G.sy = (float)G.rt_h / FB_H;
@@ -348,7 +390,7 @@ static void track_client_size(void)
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, NULL, NULL);
     REL(bb_rtv);
     REL(bb_tex);
-    if (FAILED(IDXGISwapChain_ResizeBuffers(sc, 0, w, h, DXGI_FORMAT_UNKNOWN, 0))) {
+    if (FAILED(IDXGISwapChain_ResizeBuffers(sc, 0, w, h, DXGI_FORMAT_UNKNOWN, G.tearing_ok ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0))) {
         glog("ResizeBuffers(%d x %d) failed", w, h);
     } else {
         G.out_w = w; G.out_h = h;
@@ -363,10 +405,14 @@ static void track_client_size(void)
 static void front_flush_start(void);
 static void front_flush_stop(void);
 
-/* Vsync with the game kept at 60 frames a second (whether the game's speed depends on its frame
- * rate is not yet known, so it is never run faster than a Voodoo would). 60 Hz screens: vsync
- * paces. 120, 180, 240 Hz: each game frame waits for 2, 3 or 4 refreshes. Other rates (75, 144,
- * 165 Hz): our own 60 fps pacing, then the next refresh, so no tearing. VSync=0: own pacing only. */
+/* Frame pacing and vsync (VSync in nfs2glide.ini).
+ * VSync=1 (the default, as v6): 60 Hz screens are paced by vsync; 120, 180, 240 Hz show each game frame
+ * for 2, 3 or 4 refreshes; other rates (75, 144, 165 Hz) use our own pacing to the frame limit, then
+ * the next refresh, so no tearing.
+ * VSync=0: our own pacing only, presented at once (tearing allowed when Windows offers it).
+ * VSync=2, variable refresh (G-Sync, FreeSync): our own pacing, presented at once, so a variable refresh
+ * screen shows each frame as it comes; needs tearing allowed (the flip model's way to variable refresh in
+ * a borderless window). Without it, falls back to VSync=1's rules. */
 static void choose_sync(HMONITOR mon)
 {
     MONITORINFOEXA mi;
@@ -377,9 +423,14 @@ static void choose_sync(HMONITOR mon)
     dm.dmSize = sizeof dm;
     if (GetMonitorInfoA(mon, (MONITORINFO *)&mi) && EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm))
         hz = (int)dm.dmDisplayFrequency;
+    G.display_hz = hz;
     G.sync_interval = 0;
     G.own_pacing = 1;
-    if (G.cfg_vsync) {
+    if (G.cfg_vsync == 2 && !G.tearing_ok) {
+        glog("variable refresh asked for (VSync=2) but this PC does not allow tearing presents: vsync on instead");
+        G.cfg_vsync = 1;
+    }
+    if (G.cfg_vsync == 1) {
         n = (hz + 30) / 60;                          /* nearest multiple of 60 Hz */
         if (G.cfg_fps_limit == 60 && n >= 1 && n <= 4 && hz >= n * 60 - 1 && hz <= n * 60 + 1) {
             G.sync_interval = n;
@@ -388,9 +439,33 @@ static void choose_sync(HMONITOR mon)
             G.sync_interval = 1;
         }
     }
-    glog("display %d Hz: %s", hz, !G.cfg_vsync ? "vsync off, own pacing" :
-         G.own_pacing ? "vsync on, own pacing to the frame limit" : "vsync on, paced by the display");
-    if (G.cfg_vsync && !G.own_pacing && G.sync_interval > 1) glog("each game frame shown for %d refreshes", G.sync_interval);
+    if (G.cfg_vsync == 2)
+        glog("display %d Hz: variable refresh (VSync=2), own pacing to %d frames a second, each frame shown as it comes",
+             hz, G.cfg_fps_limit);
+    else
+        glog("display %d Hz: %s", hz, G.cfg_vsync == 0 ? (G.tearing_ok ? "vsync off (tearing allowed), own pacing"
+                                                                       : "vsync off, own pacing (tearing not offered)") :
+             G.own_pacing ? "vsync on, own pacing to the frame limit" : "vsync on, paced by the display");
+    if (G.cfg_vsync == 1 && !G.own_pacing && G.sync_interval > 1) glog("each game frame shown for %d refreshes", G.sync_interval);
+    if (G.cfg_vsync == 2 && hz > 0 && G.cfg_fps_limit > hz)
+        glog("frame limit %d is above the display's %d Hz: frames beyond it are not shown in full", G.cfg_fps_limit, hz);
+    glog("frame limit %d frames a second (FrameLimit; the game makes at most 64)", G.cfg_fps_limit);
+}
+
+/* whether presents may tear (needed for VSync=0 without waiting and for variable refresh), asked once */
+static const GUID k_iid_factory5 = { 0x7632e1f5, 0xee65, 0x4dca, { 0x87, 0xfd, 0x84, 0xcd, 0x75, 0xf8, 0x83, 0x8d } };   /* IDXGIFactory5 */
+static int check_tearing(void)
+{
+    IDXGIFactory1 *f1 = NULL;
+    IDXGIFactory5 *f5 = NULL;
+    BOOL ok = FALSE;
+    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&f1))) return 0;
+    if (SUCCEEDED(IDXGIFactory1_QueryInterface(f1, &k_iid_factory5, (void **)&f5))) {
+        if (FAILED(IDXGIFactory5_CheckFeatureSupport(f5, DXGI_FEATURE_PRESENT_ALLOW_TEARING, &ok, sizeof ok))) ok = FALSE;
+        IDXGIFactory5_Release(f5);
+    }
+    IDXGIFactory1_Release(f1);
+    return ok ? 1 : 0;
 }
 
 int d3d_open(HWND hwnd)
@@ -448,6 +523,7 @@ int d3d_open(HWND hwnd)
                      SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     }
     compute_layout();
+    G.tearing_ok = check_tearing();
     choose_sync(mon);
 
     memset(&sd, 0, sizeof sd);
@@ -460,12 +536,16 @@ int d3d_open(HWND hwnd)
     sd.SampleDesc.Count = 1;
     sd.Windowed = TRUE;
     sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    if (G.tearing_ok) sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, want, 3, D3D11_SDK_VERSION,
                                        &sd, &sc, &dev, &fl, &ctx);
     if (FAILED(hr)) {
         glog("flip-model swap chain failed (0x%08lx), trying the legacy one", (unsigned long)hr);
         sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
         sd.BufferCount = 1;
+        sd.Flags = 0;
+        G.tearing_ok = 0;                            /* the legacy model cannot tear in a window */
+        if (G.cfg_vsync == 2) choose_sync(mon);
         hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, want, 3, D3D11_SDK_VERSION,
                                            &sd, &sc, &dev, &fl, &ctx);
     }
@@ -492,6 +572,9 @@ int d3d_open(HWND hwnd)
     ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)bb_tex, NULL, &bb_rtv);
     glog("output %dx%d (%s), 3D rendered at %dx%d, image at %d,%d", G.out_w, G.out_h,
          G.cfg_windowed ? "window" : "borderless full screen", G.rt_w, G.rt_h, G.view_x, G.view_y);
+    glog("picture: 32-bit colour (R8G8B8A8 render targets and swap chain, no 16-bit dither); anisotropic %s; %s%s",
+         G.cfg_aniso ? "on" : "off", G.cfg_crt ? "CRT filter" : "no CRT filter", G.cfg_int_scale ? ", whole multiples" : "");
+    if (G.cfg_aniso) glog("anisotropic: up to %d samples, the race view and the mirror box's 3D view only", G.cfg_aniso);
     if (G.wide) glog("widescreen: races Hor+ across %dx%d; menus and 2D in the 4:3 box %d wide at %d", G.rt_w, G.rt_h, G.box_w, G.box_x);
     else glog("widescreen: %s", G.cfg_wide ? "on, but the output is not wider than 4:3" : "off (Widescreen=0)");
 
@@ -574,6 +657,7 @@ void d3d_close(void)
     REL(vb); REL(cb_main); REL(cb_util);
     REL(rs); REL(smp_point); REL(smp_linear); REL(ds_clear); REL(ds_off); REL(bs_off);
     REL(vs_main); REL(vs_full); REL(ps_main); REL(ps_clear); REL(ps_lfb); REL(ps_readback); REL(ps_present);
+    REL(ps_crt); REL(vs_crt); REL(cb_crt);
     REL(ps_mirror); d3d_mirror_release();
     REL(layout);
     REL(bb_rtv); REL(bb_tex);
@@ -718,6 +802,8 @@ static void apply_state(void)
     G.cb.tclamp[0] = G.tex_clamp_s[0]; G.cb.tclamp[1] = G.tex_clamp_t[0];
     G.cb.tclamp[2] = G.tex_clamp_s[1]; G.cb.tclamp[3] = G.tex_clamp_t[1];
     G.cb.lodBias[0] = G.tex_lodbias[0]; G.cb.lodBias[1] = G.tex_lodbias[1];
+    /* Anisotropic: most samples a pixel takes, in the main 3D view only (layer 1); 1 elsewhere (no change) */
+    G.cb.lodBias[2] = ((G.layer == 1 || G.layer == 2) && G.cfg_aniso >= 2) ? (float)G.cfg_aniso : 1.0f;
     G.cb.inv[2] = G.depth_mode;
     if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)cb_main, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memcpy(m.pData, &G.cb, sizeof G.cb);
@@ -1096,6 +1182,104 @@ static void dump_backbuffer(void)
     REL(st);
 }
 
+/* CRT=1: Hyllian's CRT filter from the render target to the back buffer (crt_hyllian.h). Mask layout by
+ * the output's height unless CrtLayout is set: the 2x2 shadow mask up to 1440 lines, the slot mask above. */
+static void crt_pass(int idx, int vx, int vy, int vw, int vh, const float *p)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    float c[16];
+    float layout = G.crt_p[7] >= 0 ? G.crt_p[7] : (G.out_h > 1440 ? 14.0f : 2.0f);
+    static int logged;
+    c[0] = (float)G.rt_w; c[1] = (float)G.rt_h; c[2] = (float)vx; c[3] = (float)vy;
+    c[4] = G.crt_p[0]; c[5] = p[1]; c[6] = p[2]; c[7] = p[3];
+    c[8] = G.crt_p[1]; c[9] = G.crt_p[2]; c[10] = G.crt_p[3]; c[11] = G.crt_p[4];
+    c[12] = layout; c[13] = G.crt_p[8]; c[14] = G.crt_p[5]; c[15] = G.crt_p[6];
+    if (!logged++)
+        glog("CRT filter: %dx%d source to %dx%d at %d,%d (%s), mask layout %d at %.2f, scanlines %.2f, beam %.2f to %.2f, boost %.2f, gamma %.1f/%.1f",
+             G.rt_w, G.rt_h, vw, vh, vx, vy, G.cfg_int_scale ? "whole multiple" : "fitted", (int)layout, c[4], c[8], c[9], c[10], c[11], c[14], c[15]);
+    if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)cb_crt, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, c, sizeof c);
+    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)cb_crt, 0);
+    util_pass(ps_present, bb_rtv, NULL, vx, vy, vw, vh, ds_off, NULL, rt_srv[idx], smp_point, NULL, p, NULL, NULL);
+    /* the same draw again with the CRT shaders and their buffer (util_pass set the target, viewport and state) */
+    {
+        ID3D11ShaderResourceView *srvs[2] = { NULL, rt_srv[idx] };
+        ID3D11DeviceContext_VSSetShader(ctx, vs_crt, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(ctx, ps_crt, NULL, 0);
+        ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &cb_crt);
+        ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 2, srvs);
+        ID3D11DeviceContext_Draw(ctx, 3, 0);
+        srvs[1] = NULL;
+        ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 2, srvs);
+        ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &cb_util);
+    }
+}
+
+#if NFS2_DEBUG
+/* Debug build only (Release 7 test aid, 28 Nov 2026): Ctrl+Shift+1 to 7 switch the Release 7
+ * settings during a run, each logged, so one run covers them all; the normal build reads nfs2glide.ini only.
+ *   1 VSync 0, 1, 2   2 FrameLimit 60, 64   3 RenderHeight 0, 480, 960, 1440   4 CRT off, on
+ *   5 Anisotropic 0, 8, 16   6 FieldOfView 90, 110, 70   7 CockpitView cropped, 4:3
+ * A RenderHeight or CRT change lays the picture out again at once (as Page Up does); the cockpit mirror's
+ * place follows a CockpitView change at the next race load. */
+static void dbg_setting_key(int n)
+{
+    static const int rh[] = { 0, 480, 960, 1440 }, an[] = { 0, 8, 16 }, fv[] = { 90, 110, 70 };
+    int i;
+    switch (n) {
+    case 1:
+        G.cfg_vsync = (G.cfg_vsync + 1) % 3;
+        glog("debug key Ctrl+Shift+1: VSync=%d", G.cfg_vsync);
+        choose_sync(MonitorFromWindow(G.hwnd, MONITOR_DEFAULTTONEAREST));
+        break;
+    case 2:
+        G.cfg_fps_limit = G.cfg_fps_limit == 64 ? 60 : 64;
+        glog("debug key Ctrl+Shift+2: FrameLimit=%d", G.cfg_fps_limit);
+        choose_sync(MonitorFromWindow(G.hwnd, MONITOR_DEFAULTTONEAREST));
+        break;
+    case 3:
+        for (i = 0; i < 4 && rh[i] != G.cfg_render_h; i++) ;
+        G.cfg_render_h = rh[(i + 1) % 4];
+        resize_targets(); compute_view();
+        glog("debug key Ctrl+Shift+3: RenderHeight=%d, render target %dx%d", G.cfg_render_h, G.rt_w, G.rt_h);
+        break;
+    case 4:
+        G.cfg_crt = !G.cfg_crt;
+        if (G.cfg_crt && !crt_create()) break;
+        resize_targets(); compute_view();
+        glog("debug key Ctrl+Shift+4: CRT=%d, render target %dx%d", G.cfg_crt, G.rt_w, G.rt_h);
+        break;
+    case 5:
+        for (i = 0; i < 3 && an[i] != G.cfg_aniso; i++) ;
+        G.cfg_aniso = an[(i + 1) % 3];
+        glog("debug key Ctrl+Shift+5: Anisotropic=%d", G.cfg_aniso);
+        break;
+    case 6:
+        for (i = 0; i < 3 && fv[i] != G.cfg_fov; i++) ;
+        G.cfg_fov = fv[(i + 1) % 3];
+        glog("debug key Ctrl+Shift+6: FieldOfView=%d (from the next frame's projection)", G.cfg_fov);
+        break;
+    case 7:
+        G.cfg_ck43 = !G.cfg_ck43;
+        glog("debug key Ctrl+Shift+7: CockpitView=%s (mirror place from the next race load)", G.cfg_ck43 ? "4:3" : "cropped");
+        break;
+    }
+}
+
+static void dbg_setting_keys(void)
+{
+    static int was[8];
+    int k, mod, down;
+    if (GetForegroundWindow() != G.hwnd) { memset(was, 0, sizeof was); return; }
+    mod = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000);
+    for (k = 1; k <= 7; k++) {
+        down = mod && (GetAsyncKeyState('0' + k) & 0x8000);
+        if (down && !was[k]) dbg_setting_key(k);
+        was[k] = down;
+    }
+}
+#endif
+
 static void present_rt(int idx, int sync)
 {
     static const float black[4] = { 0, 0, 0, 1 };
@@ -1117,19 +1301,27 @@ static void present_rt(int idx, int sync)
         }
         was = down;
     }
+    dbg_setting_keys();
 #endif
     vx = G.view_x; vy = G.view_y; vw = G.view_w; vh = G.view_h;
     if (G.wide && G.shown_wide) picture_area(G.out_w, G.out_h, &vx, &vy, &vw, &vh);   /* a race: the whole width */
     else if (G.wide) { p[2] = G.box_k; p[3] = (float)G.box_x / G.rt_w; }           /* menus: the 4:3 box, black side bars */
+    if (G.cfg_int_scale) {                 /* IntegerScale: the largest whole multiple of the source that fits */
+        int sw = (G.wide && !G.shown_wide) ? G.box_w : G.rt_w, sh = G.rt_h, k;
+        k = vw / sw < vh / sh ? vw / sw : vh / sh;
+        if (k >= 1) { vx += (vw - sw * k) / 2; vy += (vh - sh * k) / 2; vw = sw * k; vh = sh * k; }
+    }
     ID3D11DeviceContext_ClearRenderTargetView(ctx, bb_rtv, black);
-    util_pass(ps_present, bb_rtv, NULL, vx, vy, vw, vh, ds_off, NULL, rt_srv[idx],
-              G.cfg_linear ? smp_linear : smp_point, NULL, p, NULL, NULL);
+    if (ps_crt && G.cfg_crt) crt_pass(idx, vx, vy, vw, vh, p);
+    else util_pass(ps_present, bb_rtv, NULL, vx, vy, vw, vh, ds_off, NULL, rt_srv[idx],
+                   G.cfg_linear && !G.cfg_int_scale ? smp_linear : smp_point, NULL, p, NULL, NULL);
     present_count++;
     if (NFS2_DEBUG && G.cfg_dump_frame && (present_count == (uint32_t)G.cfg_dump_frame ||
                              (G.cfg_dump_frame < 0 && present_count % (uint32_t)(-G.cfg_dump_frame) == 0)))
         dump_backbuffer();
     if (shot_wanted(G.hwnd)) shot_take(dev, ctx, bb_tex, vx, vy, vw, vh);
-    hr = IDXGISwapChain_Present(sc, sync, 0);
+    /* VSync=0 and 2: present at once; tearing must be allowed for that in a borderless flip-model window */
+    hr = IDXGISwapChain_Present(sc, sync, sync == 0 && G.cfg_vsync != 1 && G.tearing_ok ? DXGI_PRESENT_ALLOW_TEARING : 0);
     if (FAILED(hr)) {
         static int n;
         if (n++ < 5) glog("Present failed (0x%08lx)", (unsigned long)hr);
@@ -1160,6 +1352,7 @@ static void pace(int interval)
 void d3d_swap(int interval)
 {
     if (!ctx) return;
+    win_poll_keys();                                /* Alt+Enter in a race (gl_win.c) */
     d3d_flush();
     pace(interval);
     G.shown_wide = G.frame_wide; G.ck_frame = 0;    /* the frame now shown had the main view in it */

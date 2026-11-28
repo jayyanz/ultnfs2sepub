@@ -130,12 +130,30 @@ static void toggle_window(HWND h)
     glog("Alt+Enter: %s", G.cfg_windowed ? "window" : "borderless full screen");
 }
 
+/* Alt+Enter arrives two ways: as a window message, and from win_poll_keys (once per frame), because in a
+ * race the game's keyboard does not pass the key to the window (seen on Windows 11, 28 Nov 2026). Both
+ * run the switch on this thread; a second request within 300 ms of the last switch is the same press. */
+#define WM_NFS2_TOGGLE (WM_APP + 0x2e)
+static DWORD g_last_toggle;
+static void request_toggle(HWND h, const char *how)
+{
+    DWORD t = GetTickCount();
+    if (g_last_toggle && t - g_last_toggle < 300) return;
+    g_last_toggle = t;
+    (void)how;
+#if NFS2_DEBUG
+    glog("Alt+Enter seen (%s)", how);
+#endif
+    toggle_window(h);
+}
+
 static LRESULT CALLBACK game_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_SYSKEYDOWN && wp == VK_RETURN && (lp & (1 << 29))) {
-        if (!(lp & (1 << 30))) toggle_window(h);       /* not on key repeat */
+        if (!(lp & (1 << 30))) request_toggle(h, "window message");   /* not on key repeat */
         return 0;                                       /* the game does not see it */
     }
+    if (msg == WM_NFS2_TOGGLE) { request_toggle(h, "key poll"); return 0; }
     if (msg == WM_SYSCHAR && wp == '\r') return 0;      /* no beep */
 #if NFS2_DEBUG
     if (msg == WM_ACTIVATEAPP)                          /* Alt+Tab, for testing */
@@ -160,6 +178,19 @@ static BOOL WINAPI h_GetClientRect(HWND h, LPRECT r)
 {
     if (h == g_hwnd && r) { SetRect(r, 0, 0, FB_W, FB_H); return TRUE; }
     return o_GetClientRect(h, r);
+}
+
+/* once per frame (d3d_swap, the game's drawing thread): Alt and Enter both held while the game's window
+ * is in front asks the window thread to switch (PostMessage: the switch itself must run there) */
+void win_poll_keys(void)
+{
+    static int was;
+    int down;
+    if (!g_hwnd) return;
+    down = (GetAsyncKeyState(VK_MENU) & 0x8000) && (GetAsyncKeyState(VK_RETURN) & 0x8000)
+           && GetForegroundWindow() == g_hwnd;
+    if (down && !was) PostMessageA(g_hwnd, WM_NFS2_TOGGLE, 0, 0);
+    was = down;
 }
 
 void win_attach(HWND hwnd)

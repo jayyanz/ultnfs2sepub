@@ -1,4 +1,4 @@
-# ultnfs2se: cockpit view, night driving, widescreen and Windows 11 support for Need for Speed II SE (3dfx)
+# ultnfs2se: cockpit view, night driving, widescreen, picture settings and Windows 11 support for Need for Speed II SE (3dfx)
 
 Need for Speed II Special Edition (1997) shipped with two versions of the game: a software-rendered
 one (`NFS2SEN.EXE`) with a full cockpit view, and a 3dfx Glide one (`NFS2SEA.EXE`) without it. This
@@ -6,7 +6,10 @@ project brings the software version's cockpit to the 3dfx version: the dashboard
 working needles, gear readout, digital dash and the rear-view mirror in the dash glass, for every car.
 It also brings the software version's hidden night driving (hold N while a race loads), and runs the
 3dfx version on Windows 11, with no 3dfx card, through its own Glide wrapper, with modern gamepads
-(separate triggers, plug in at any time, rumble) and widescreen races on any wide screen.
+(separate triggers, plug in at any time, rumble), widescreen races on any wide screen, and picture
+settings: vsync off or variable refresh, the game's own 480 lines or a CRT monitor filter, sharper
+textures and a wider or narrower view. **v7 is not tested on Windows 95 and 98:** use v4.1 there if
+anything goes wrong (see Requirements).
 
 The game is long out of sale and depends on car manufacturer licences, so a re-release is unlikely. This
 project is about preservation: keeping the best version of the game playable on the hardware it was made for.
@@ -28,9 +31,9 @@ One package works on both platforms: our `glide2x.dll` checks which Windows it i
 
 ### Windows 95 and 98
 
-**v6 is not tested on Windows 95 and 98.** Its new features (widescreen) are for Windows 11 only, and
-on Windows 95 and 98 the game should run as with v4.1, but no Windows 98 test was run for this
-release. If you have any problem with v6 on Windows 95 or 98, go back to
+**v7 is not tested on Windows 95 and 98.** Its new features (widescreen in v6, the picture settings
+in v7) are for Windows 11 only, and on Windows 95 and 98 the game should run as with v4.1, but no
+Windows 98 test was run for v6 or v7. If you have any problem with v7 on Windows 95 or 98, go back to
 [v4.1](https://github.com/jayyanz/ultnfs2sepub/releases/tag/v4.1), the last release tested there:
 copy its `glide2x.dll` over ours.
 
@@ -69,10 +72,10 @@ else is needed (no registry entries, no disc in the drive afterwards).
 
        attrib -r "C:\Games\Need for Speed II SE\*" /s /d
 
-4. Download `ultnfs2se-v6.zip` from the release and copy everything in it into the game folder:
+4. Download `ultnfs2se-v7.zip` from the release and copy everything in it into the game folder:
    `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `nfs2input.dll`, `SDL3.dll`, `SDL3-LICENSE.txt`,
-   `gamecontrollerdb.txt`, `gamecontrollerdb-LICENSE.txt`, `nfs2glide.ini`, and this `README.md` and
-   `LICENSE`. Leave EA's `EACSND.DLL` where it is.
+   `gamecontrollerdb.txt`, `gamecontrollerdb-LICENSE.txt`, `CRT-HYLLIAN-LICENSE.txt`, `nfs2glide.ini`,
+   and this `README.md` and `LICENSE`. Leave EA's `EACSND.DLL` where it is.
 5. Start `NFS2SEA.EXE` (make a shortcut to it if you like). In a race, press **C** to change the
    camera view: the cockpit view is now one of the views.
 
@@ -83,9 +86,10 @@ The game opens borderless full screen on your desktop, with vsync. Races fill a 
 Widescreen, below); menus and loading screens are 4:3 with black side bars. To play in a window
 instead, set `Windowed=1` in `nfs2glide.ini`, or press Alt+Enter at any time. The window keeps its
 set size: `Width` and `Height` when the game starts with `Windowed=1`, otherwise 1280x960 (4:3). For
-wide races in a window, start with `Windowed=1` and a wide size such as 1600x900. `VSync=0` turns vsync off. **Page Down** saves a screenshot as a PNG
-in a `screenshots` folder in the game folder. The game runs at most 60 frames a second either way,
-as on a 3dfx card.
+wide races in a window, start with `Windowed=1` and a wide size such as 1600x900. **Page Down** saves
+a screenshot as a PNG in a `screenshots` folder in the game folder. The game runs at 60 frames a
+second, as on a 3dfx card; vsync, frame rate and the other picture settings are in Picture settings,
+below.
 
 Windows Defender, SmartScreen and other antivirus: the files are not signed. Microsoft Defender found
 nothing in the release files when tested. Windows may show "Windows protected your PC" (SmartScreen)
@@ -131,6 +135,44 @@ movies stay 4:3 with black side bars. The settings are in `nfs2glide.ini`:
 
 The cockpit's rear-view mirror is drawn at your screen's own resolution, in widescreen and in 4:3.
 On Windows 95 and 98, with a real 3dfx card, the picture stays 4:3.
+
+## Picture settings (Windows 11)
+
+All in `nfs2glide.ini`; each one's default keeps the picture as it was before v7. Change a setting
+with the game closed.
+
+- **`VSync`**: `1` (the default) waits for the screen's refresh, with no tearing. `0` turns vsync off
+  (the picture may tear). `2` is for G-Sync and FreeSync screens: the screen shows each frame as it
+  comes, with no tearing and no wait (turn variable refresh on for windowed games in your graphics
+  driver or in Windows' display settings). On a screen without variable refresh `2` can tear, as
+  `0` does; on a PC where Windows does not allow it, `2` works as `1` (the debug log says which).
+- **`FrameLimit`**: the most frames a second, `60` (the default) or `64` (other values from 30 to 64
+  also work). The game itself runs 64
+  steps a second, so 64 shows every one: smoothest with `VSync=2` on a G-Sync or FreeSync screen. On
+  a 60 Hz screen keep 60.
+- **`RenderHeight`**: how many lines the game is drawn at before it is scaled to your screen. `0` (the
+  default) draws at your screen's own height; `480` is the game's own resolution (853x480 on a 16:9
+  screen), smoothed when scaled up; `960` or `1440` sit between.
+- **`CRT`**: `1` shows the game through a CRT monitor filter, scanlines and a phosphor mask, at the
+  game's own 480 lines (unless `RenderHeight` says otherwise), so it looks as the original did on a
+  CRT monitor. Widescreen stays on, and the picture is fitted to your screen's height. The mask
+  suits the screen: a slot mask above 1440 lines, a fine shadow mask up to 1440. The filter is
+  Hyllian's CRT shader, used under the MIT licence (`CRT-HYLLIAN-LICENSE.txt`), with the shader's own
+  default values. For tuning only, `CrtScanlines`, `CrtMask`, `CrtBeamMin`, `CrtBeamMax`, `CrtBoost`,
+  `CrtGammaIn`, `CrtGammaOut`, `CrtLayout` and `CrtFilter` can be added under `[glide]`; they are not
+  checked, so leave them out unless you know the shader.
+- **`IntegerScale`**: `1` scales the picture by whole multiples only (sharp, even pixels; black borders
+  where the screen is not a whole multiple of it). Most useful with `RenderHeight=480` or `CRT=1`.
+- **`Anisotropic`**: sharpens the road and walls where they are seen at a shallow angle, in the race
+  view and the mirror box. `0` (the default) is off; `2` to `16` (usually `2`, `4`, `8` or `16`) take
+  that many samples at most (8 is plenty). The HUD, map, menus and the cockpit are never changed by it.
+- **`FieldOfView`**: the race view's angle across a 4:3 picture, in degrees: `90` (the default) is
+  the game's own, `70` to `110` narrower or wider (a value outside that range gives 90). A wide screen
+  adds to the sides as usual. The cockpit view (its art and road meet at the game's angle), the zoom
+  camera, the mirror and split screen keep the game's angle.
+
+The picture is drawn in 32-bit colour, as since v2 (the original's 16-bit colour banding and dither
+are gone).
 
 ## Controllers
 
@@ -251,13 +293,13 @@ change to all subfolders and files.
 ## Install on Windows 95 and 98
 
 1. Install the game from the disc as normal, choosing the 3dfx version.
-2. Download `ultnfs2se-v6.zip` from the release and copy `glide2x.dll` into the game folder (the
+2. Download `ultnfs2se-v7.zip` from the release and copy `glide2x.dll` into the game folder (the
    folder with `NFS2SEA.EXE`, by default `C:\Program Files\Electronic Arts\Need For Speed II SE`).
    The other files can go in too: they are only used on Windows 11, so the same folder then also
    works there.
 3. Start the 3dfx version of the game (`NFS2SEA.EXE`). In a race, press **C** to change the camera view: the cockpit view is now one of the views.
 
-v6 is not tested on Windows 95 and 98 (see Requirements): if you have any problem, use v4.1's
+v7 is not tested on Windows 95 and 98 (see Requirements): if you have any problem, use v4.1's
 `glide2x.dll` instead.
 
 On Windows 95 and 98 our `glide2x.dll` passes every Glide call through to your card's own Glide
@@ -321,15 +363,18 @@ The game is back to original. If you backed up a `glide2x.dll` before installing
 
 Each release has two builds, each a zip of the same files:
 
-- **Normal** (`ultnfs2se-v6.zip`): for playing. Writes no logs. The only files it
+- **Normal** (`ultnfs2se-v7.zip`): for playing. Writes no logs. The only files it
   can write are `ultnfs2se_exe.txt` (see Unsupported exe, below), screenshots when you press Page Down (on
   Windows 11), and, on Windows 9x if Windows will not load the Glide driver from the System folder
   directly, `nfs2g3dx.dll`, a copy of that driver it then loads from the game folder instead.
-- **Debug** (`ultnfs2se-v6-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
+- **Debug** (`ultnfs2se-v7-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
   folder in the game folder: `ultnfs2se.log` and `dashlog.txt`, `ultnfs2se_crash.txt` if the game
   crashes or ends itself unexpectedly, and on Windows 11 `nfs2glide.log`, `nfs2snd.log` and
   `nfs2input.log`. Skips the intro movie. Delete the `logs` folder any time. The logs record your PC's set-up, including the
-  computer's name and the game folder's path: look them over before posting them anywhere.
+  computer's name and the game folder's path: look them over before posting them anywhere. For
+testing, the debug build also has keys that change settings during a race (Page Up steps through
+test screen shapes; Ctrl+Shift+1 to 7 switch `VSync`, `FrameLimit`, `RenderHeight`, `CRT`,
+`Anisotropic`, `FieldOfView` and `CockpitView`); the normal build only reads `nfs2glide.ini`.
 
 Use one or the other: the files have the same names, so copy only one build into the game folder.
 
@@ -353,6 +398,8 @@ game runs as normal. The message is not shown again for that exe (it is recorded
   shape in a race (Alt+Enter), it is right again from the next race. Tested on a 16:9 screen, with
   the other shapes shown letterboxed or pillarboxed by a test key; not on a real 16:10, 21:9 or 32:9
   monitor.
+- **CRT filter:** tested at 3840x2160 and in a 1280x960 window, and on a 1920x1080 screen in our test
+  harness; not on a real 1080p or 1440p monitor.
 - **Slow race loading from a network drive:** the game copies the track's music to `temp.mus` and
   reads its files in small pieces each time a race loads; on a network drive that can take a minute.
   Install the game on a local drive.
@@ -417,3 +464,9 @@ licence, included as `SDL3-LICENSE.txt`.
 `gamecontrollerdb.txt` is the community controller database SDL_GameControllerDB
 (github.com/mdqinc/SDL_GameControllerDB), unchanged, under the zlib licence, included with its source
 and version as `gamecontrollerdb-LICENSE.txt`.
+
+The CRT filter in `nfs2glide.dll` (source file `src/nfs2glide/crt_hyllian.h`) is a port to HLSL of
+Hyllian's CRT shader, `crt-hyllian.glsl` from DOSBox Staging (itself from libretro's crt-hyllian). That
+part is not CC0: it is under the MIT licence, with the copyright of The DOSBox Staging Team, Hyllian
+and Tyrells, included as `CRT-HYLLIAN-LICENSE.txt`. Its phosphor mask function is by hunterk, public
+domain.

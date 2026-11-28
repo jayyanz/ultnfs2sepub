@@ -220,6 +220,13 @@ typedef struct {
                              * art from the screen top (it drops down); 100: raised until its horizon is at the
                              * 4:3 height (more dash shown, the top cut off). The view's horizon moves with it */
     int sync_interval, own_pacing;         /* vsync interval per game frame; own 60 fps pacing on */
+    int cfg_render_h;                      /* RenderHeight: internal height (0 = the screen's) */
+    int cfg_aniso;                         /* Anisotropic: 0 off, or 2 to 16 samples */
+    int cfg_fov;                           /* FieldOfView: 70 to 110 degrees across 4:3, 90 the game's */
+    int cfg_crt, cfg_int_scale;            /* CRT filter on; IntegerScale: whole multiples only */
+    float crt_p[12];                       /* CRT values: mask, scan, beam min, beam max, boost, gamma in, out, layout (-1 by screen), filter */
+    int tearing_ok;                        /* the swap chain allows tearing (VSync=0 and 2 present without waiting) */
+    int display_hz;                        /* the monitor's refresh rate when the screen opened (0 unknown) */
     float cfg_gamma;
 
     /* window / device */
@@ -340,6 +347,7 @@ void watch_stop(void);
 /* window glue (gl_win.c) */
 void win_attach(HWND hwnd);
 void win_detach(void);
+void win_poll_keys(void);
 
 /* texture helpers (gl_api.c) */
 void tex_dims(FxI32 lod, FxI32 aspect, int *w, int *h);

@@ -1,6 +1,42 @@
 # Changelog
 
-## v6 (Release 6): to be released
+## v7 (Release 7): released 28 Nov 2026
+
+Picture settings on Windows 11. Not tested on Windows 95 and 98 (use v4.1 there if anything goes
+wrong). Full notes: [`docs/release-notes-v7.md`](docs/release-notes-v7.md).
+
+**Added**
+- Windows 11, all in `nfs2glide.ini`, each off or as before by default:
+  - `VSync=0` truly off (presented at once, tearing allowed); `VSync=2` for G-Sync and FreeSync
+    screens (variable refresh).
+  - `FrameLimit` 60 (the default) or 64, the game's own rate (other values from 30 to 64 also work).
+  - `RenderHeight`: the game drawn at 480 lines (its own resolution) or another height, then scaled
+    to the screen.
+  - `CRT=1`: a CRT monitor filter (Hyllian's CRT shader, MIT licence, ported to Direct3D 11) at the
+    game's own 480 lines, widescreen kept, fitted to the screen's height; `IntegerScale=1` scales by
+    whole multiples only.
+  - `Anisotropic` (2 to 16): sharper road and walls at a shallow angle, in the race view and the mirror
+    box only.
+  - `FieldOfView` (70 to 110 degrees across 4:3; 90 the game's own): the race view wider or narrower;
+    the cockpit view, zoom camera, mirror and split screen keep the game's angle.
+- The log states the colour depth (32-bit) and the picture settings in use.
+- Debug build: Ctrl+Shift+1 to 7 switch the new settings and `CockpitView` during a race, for
+  testing.
+- `CRT-HYLLIAN-LICENSE.txt` in the zips (the CRT filter's MIT notice).
+
+**Changed**
+- README and release notes: v7 is not tested on Windows 95 and 98; Windows 98 users are pointed to
+  v4.1.
+
+**Fixed**
+- Windows 11: Alt+Enter did nothing during a race on some PCs (the game keeps the key from its
+  window); it is now also read directly, once per frame.
+- Windows 11, widescreen: for one frame at the start of a race in the cockpit view, the dash could be
+  drawn at the wrong size before the widescreen cockpit was set up.
+- Windows 11: if the graphics card refused the cockpit mirror's restore pass, the mirror's view was
+  left over the forward view for that frame; the dash is now drawn over the glass instead.
+
+## v6 (Release 6): released 28 Nov 2026
 
 Widescreen on Windows 11. Not tested on Windows 95 and 98 (use v4.1 there if anything goes wrong).
 Full notes: [`docs/release-notes-v6.md`](docs/release-notes-v6.md).

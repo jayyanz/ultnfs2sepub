@@ -19,6 +19,8 @@
 #define W_CAM5_CALL  0x44b165u   // camera switch: "call 0x44c150"
 #define W_SX         0x4d30b0u   // float: horizontal projection scale
 #define W_SX_I       0x4d8a40u   // int: the same, older integer projection
+#define W_SY         0x4d30b4u   // float: vertical projection scale (negative: screen y runs down)
+#define W_SY_I       0x4d8a44u   // int: the same, older integer projection
 #define W_HZPROJ     0x42cb80u   // horizon: projects one 17-point ring (eax in, edx out) as if every point were at one depth
 #define W_QUAD_SLOT  0x4ea2d8u   // render list: the draw routine for type 6 (screen quads)
 #define W_QUAD_DRAW  0x42add0u   // the game's screen quad routine (eax: the entry)
@@ -49,6 +51,7 @@ typedef void (__cdecl *wide_sprite_fn)(int);
 extern "C" { wide_sprite_fn g_wsprite; u32 g_wquad_orig; void ult_wquad_entry(void); }
 typedef int (__cdecl *wide_ck43_fn)(int);
 static wide_ck43_fn g_wck43;   // CockpitView=4:3 (nfs2glide.dll)
+static wide_k_fn g_wfov;        // FieldOfView (nfs2glide.dll): 0 the game's, else degrees across a 4:3 picture
 static int g_wfound;            // 0 not looked yet, 1 found, -1 not there
 static int g_wlast_k = 0x10000;
 
@@ -62,6 +65,7 @@ static void find_wrapper(void)
         g_wck_oy = (wide_k_fn)GetProcAddress(h, "nfs2glide_cockpit_oy");
         g_wsprite = (wide_sprite_fn)GetProcAddress(h, "nfs2glide_sprite");
         g_wck43 = (wide_ck43_fn)GetProcAddress(h, "nfs2glide_cockpit_43");
+        g_wfov = (wide_k_fn)GetProcAddress(h, "nfs2glide_fov");
     }
     g_wfound = g_wk && g_wlayer ? 1 : -1;
     if (g_wfound < 0) ult_log("widescreen: nfs2glide.dll %s: 4:3 as before", h ? "has no widescreen exports" : "not loaded");
@@ -77,6 +81,27 @@ extern "C" int ult_dash_shown(void), ult_mirror_active(void);
 // view's projection; the dash and its mirror are drawn in nfs2glide.dll's cockpit layer (5).
 static int g_wide_cockpit;
 static int g_cur_view = -1;     // the view being drawn (0 main, 1 mirror, 2 HUD, 3 map), -1 between views
+static int g_in_cam5;           // the zoom camera's own projection (keeps the game's view angle)
+static double g_hz_e = 1.0;     // the main view's horizontal scale against the game's 90 degrees (k x field of view)
+
+// Field of view (FieldOfView in nfs2glide.ini, 70 to 110 degrees across a 4:3 picture; the game's is 90,
+// set at 0x47ec89 "push 0x5a"): both projection scales of the one-player main view times
+// tan(45) / tan(fov / 2), so the picture keeps its shape. Not the cockpit view (its art and its road
+// meet at the game's angle), the zoom camera (its own zoom), the mirror or split screen.
+static double fov_mul(void)
+{
+    if (!g_wfov || g_in_cam5 || g_cur_view != 0 || split_screen() || ult_dash_shown()) return 1.0;
+    int d = g_wfov();
+    if (d < 70 || d > 110 || d == 90) return 1.0;
+    static const double t[41] = {   // tan(d / 2) for d = 70..110
+        0.70020754, 0.71329307, 0.72654253, 0.73996108, 0.75355405, 0.76732699, 0.78128563, 0.79543592,
+        0.80978403, 0.82433639, 0.83909963, 0.85408069, 0.86928674, 0.88472526, 0.90040404, 0.91633117,
+        0.93251509, 0.94896457, 0.96568877, 0.98269726, 1.00000000, 1.01760739, 1.03553031, 1.05378013,
+        1.07236871, 1.09130850, 1.11061251, 1.13029439, 1.15036841, 1.17084957, 1.19175359, 1.21309700,
+        1.23489716, 1.25717230, 1.27994163, 1.30322537, 1.32704482, 1.35142244, 1.37638192, 1.40194829,
+        1.42814801 };
+    return 1.0 / t[d - 70];
+}
 
 // horizontal projection scale times k (16.16); one player only for now
 extern "C" void __attribute__((used)) ult_wide_proj(void)
@@ -102,6 +127,21 @@ extern "C" void __attribute__((used)) ult_wide_proj(void)
             return;
         }
     }
+    double m = fov_mul();
+    if (g_cur_view == 0 && !g_in_cam5) {
+        g_hz_e = (k > 0 && k < 0x10000 ? (double)k / 65536.0 : 1.0) * m;
+        static double logged_m;
+        if (m != logged_m) {
+            logged_m = m;
+            ult_log("field of view: %d degrees across 4:3 (FieldOfView), projection x %d/1000", m != 1.0 ? g_wfov() : 90, (int)(m * 1000.0 + 0.5));
+        }
+    }
+    if (m != 1.0) {
+        GAME_F32(W_SX) = (float)(GAME_F32(W_SX) * m);
+        GAME_F32(W_SY) = (float)(GAME_F32(W_SY) * m);
+        GAME_I32(W_SX_I) = (int)(GAME_I32(W_SX_I) * m + 0.5);
+        GAME_I32(W_SY_I) = (int)(GAME_I32(W_SY_I) * m + 0.5);
+    }
     if (k <= 0 || k >= 0x10000) return;
     float f = (float)k / 65536.0f;
     GAME_F32(W_SX) = GAME_F32(W_SX) * f;
@@ -124,6 +164,13 @@ extern "C" void __attribute__((used)) ult_wide_proj(void)
     }
 }
 
+extern "C" void __attribute__((used)) ult_wide_cam5(void)
+{
+    g_in_cam5 = 1;
+    ult_wide_proj();
+    g_in_cam5 = 0;
+}
+
 // around the dash draw (dash.cpp): the cockpit layer while the drop-down is on
 // (otherwise a plain 2D layer, so a HudScale other than 1.0 never scales the dash with the HUD: the
 // 4:3 cockpit view and Widescreen=0)
@@ -134,6 +181,9 @@ extern "C" int ult_wide_cockpit_begin(void)
     return 1;
 }
 extern "C" void ult_wide_cockpit_end(void) { g_wlayer(3); }
+
+// widescreen in use: nfs2glide.dll found and the picture wider than 4:3
+extern "C" int ult_wide_active(void) { return g_wfound > 0 && g_wlast_k < 0x10000; }
 
 #ifdef ULT_DEBUG
 static u32 g_pool_race, g_pool_all;
@@ -151,6 +201,7 @@ extern "C" void __attribute__((used)) ult_wide_view(int view, int player)
     if (g_wfound > 0) g_wlayer(split_screen() ? (view == 0 ? 1 : view == 2 ? 0x203 : 0) : view == 1 && ult_mirror_active() ? (g_wide_cockpit ? 5 : 0)
                                : view >= 0 && view <= 3 ? view + 1 : 0);
     g_wide_now = g_wfound > 0 && main_view && g_wk() < 0x10000;
+    g_hz_e = 1.0;
     // The render list's screen quads (type 6: rain streaks, snowflakes, drops on the screen, all made by the
     // weather code at 0x434000..0x435900 and sized in screen pixels): drawn through our wrapper so
     // nfs2glide.dll keeps their 4:3 shape. The slot is the game's data, filled once at start-up.
@@ -234,13 +285,13 @@ static inline double fp_tan(double a)
 
 extern "C" void __attribute__((used)) ult_wide_hz(const int *ring, int *out)
 {
-    if (!g_wide_now) return;
+    if (g_cur_view != 0 || g_hz_e >= 1.0) return;   // only when the picture's edge is past 45 degrees
     int depth = GAME_I32(W_HZ_DEPTH);
     if (depth <= 0) return;
     const double Q = 0.78539816339744831;               // 45 degrees
     double sx = GAME_F32(W_SX), cx = GAME_F32(W_CX);
     int off = GAME_I32(W_SCROFF);
-    double k = (double)g_wlast_k / 65536.0;              // screen half width is tan(edge) = 1/k in projection units
+    double k = g_hz_e;                                   // screen half width is tan(edge) = 1/k in projection units
     double edge = fp_atan2(1.0, k);
     double amax = edge + 0.17;                           // a little past the screen edge (about 10 degrees)
     if (amax > 1.53) amax = 1.53;
@@ -301,7 +352,7 @@ __asm__(
     "_ult_wcam5_entry:\n"
     "    call dword ptr [_g_wcam5_orig]\n"
     "    pushad\n"
-    "    call _ult_wide_proj\n"
+    "    call _ult_wide_cam5\n"
     "    popad\n"
     "    ret\n"
     ".att_syntax\n");
