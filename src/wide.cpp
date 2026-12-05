@@ -83,6 +83,12 @@ static int g_wide_cockpit;
 static int g_cur_view = -1;     // the view being drawn (0 main, 1 mirror, 2 HUD, 3 map), -1 between views
 static int g_in_cam5;           // the zoom camera's own projection (keeps the game's view angle)
 static double g_hz_e = 1.0;     // the main view's horizontal scale against the game's 90 degrees (k x field of view)
+// the view being drawn: its picture's width against the game's 90 degrees (16.16; k x field of view, any
+// view whose projection was widened), for the edge tests (world.cpp); 0x10000 at 4:3
+extern "C" { volatile int g_view_e16 = 0x10000; }
+// the view being drawn: the Hor+ factor alone (16.16, k; 0x10000 at 4:3 or when not widened), for the
+// effect sprites below (the field of view scales both directions alike, so it is left out)
+static int g_view_k16 = 0x10000;
 
 // Field of view (FieldOfView in nfs2glide.ini, 70 to 110 degrees across a 4:3 picture; the game's is 90,
 // set at 0x47ec89 "push 0x5a"): both projection scales of the one-player main view times
@@ -136,6 +142,11 @@ extern "C" void __attribute__((used)) ult_wide_proj(void)
             ult_log("field of view: %d degrees across 4:3 (FieldOfView), projection x %d/1000", m != 1.0 ? g_wfov() : 90, (int)(m * 1000.0 + 0.5));
         }
     }
+    {
+        double e = (k > 0 && k < 0x10000 ? (double)k / 65536.0 : 1.0) * m;
+        g_view_e16 = e > 0.0 && e < 1.0 ? (int)(e * 65536.0) : 0x10000;
+    }
+    g_view_k16 = k > 0 && k < 0x10000 ? k : 0x10000;
     if (m != 1.0) {
         GAME_F32(W_SX) = (float)(GAME_F32(W_SX) * m);
         GAME_F32(W_SY) = (float)(GAME_F32(W_SY) * m);
@@ -184,6 +195,10 @@ extern "C" void ult_wide_cockpit_end(void) { g_wlayer(3); }
 
 // widescreen in use: nfs2glide.dll found and the picture wider than 4:3
 extern "C" int ult_wide_active(void) { return g_wfound > 0 && g_wlast_k < 0x10000; }
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+// for debug/worldmeasure.cpp: the view being drawn
+extern "C" int ult_wide_view_now(void) { return g_cur_view; }
+#endif
 
 #ifdef ULT_DEBUG
 static u32 g_pool_race, g_pool_all;
@@ -202,6 +217,8 @@ extern "C" void __attribute__((used)) ult_wide_view(int view, int player)
                                : view >= 0 && view <= 3 ? view + 1 : 0);
     g_wide_now = g_wfound > 0 && main_view && g_wk() < 0x10000;
     g_hz_e = 1.0;
+    g_view_e16 = 0x10000;
+    g_view_k16 = 0x10000;
     // The render list's screen quads (type 6: rain streaks, snowflakes, drops on the screen, all made by the
     // weather code at 0x434000..0x435900 and sized in screen pixels): drawn through our wrapper so
     // nfs2glide.dll keeps their 4:3 shape. The slot is the game's data, filled once at start-up.
@@ -215,6 +232,7 @@ extern "C" void __attribute__((used)) ult_wide_view(int view, int player)
 extern "C" void __attribute__((used)) ult_wide_view_end(void)
 {
     g_wide_now = 0;
+    g_view_k16 = 0x10000;
     g_cur_view = -1;
     if (g_wfound > 0) g_wlayer(0);
 #ifdef ULT_DEBUG
@@ -370,6 +388,94 @@ static int patch_call(u32 va, u32 target, void (*fn)(void))
     FlushInstructionCache(GetCurrentProcess(), (void *)va, 5);
     return 1;
 }
+
+// ---- wheel and effect sprites ----
+// Smoke, mud, gravel, snow and grass thrown up by the wheels (the effect types at 0x432100) are flat
+// sprites sized in screen pixels: 0x433060 (smoke, gravel, snow, grass) and 0x432df0 (mud) project the
+// effect's centre with the view's projection (so its place already follows the wide view), then put the
+// four corners round it at a size from the depth alone ([0x4efff4] / depth, the same in x and y). With the
+// horizontal projection made smaller by k the sprites were left full width in the game's 640 pixels and
+// stretched sideways by 1/k when the view was spread across the wide picture (32:9: 2.7 times).
+// After either routine, the corners' x offsets from the centre are multiplied by k, so the
+// sprite keeps its shape on any screen. Corners: x at +0xec, +0xf4, +0xfc, +0x104, y at +0x4 past each,
+// in the render list item (edx); the centre's screen x is the float at +0x38 of the effect (eax).
+#define W_FX_SPRITE  0x433060u
+#define W_FX_MUD     0x432df0u
+static const u32 k_fx_sprite_sites[7] = { 0x4321c2u, 0x43225cu, 0x43240du, 0x43248fu, 0x432533u, 0x4325bbu, 0x432643u };
+#define W_FX_MUD_SITE 0x43238eu
+extern "C" { volatile u32 g_wfx_sprite_orig = W_FX_SPRITE, g_wfx_mud_orig = W_FX_MUD; }
+#ifdef ULT_DEBUG
+static u32 g_fx_scaled;
+#endif
+
+extern "C" void __attribute__((used)) ult_wide_fx(const u8 *fx, u8 *item)
+{
+    int k = g_view_k16;
+    if (k >= 0x10000 || !fx || !item) return;
+    float cx = *(const float *)(fx + 0x38);
+    float f = (float)k / 65536.0f;
+    for (int i = 0; i < 4; i++) {
+        int *x = (int *)(item + 0xec + 8 * i);
+        float v = cx + ((float)*x - cx) * f;
+        *x = (int)(v < 0.0f ? v - 0.5f : v + 0.5f);
+    }
+#ifdef ULT_DEBUG
+    if (!g_fx_scaled++) ult_log("widescreen: wheel and effect sprites kept at their shape (width x %d/65536)", k);
+#endif
+}
+
+__asm__(
+    ".intel_syntax noprefix\n"
+    ".globl _ult_wfx_sprite_entry\n"
+    "_ult_wfx_sprite_entry:\n"
+    "    push edx\n"
+    "    push eax\n"
+    "    call dword ptr [_g_wfx_sprite_orig]\n"
+    "    jmp ult_wfx_after\n"
+    ".globl _ult_wfx_mud_entry\n"
+    "_ult_wfx_mud_entry:\n"
+    "    push edx\n"
+    "    push eax\n"
+    "    call dword ptr [_g_wfx_mud_orig]\n"
+    "ult_wfx_after:\n"
+    "    pushad\n"
+    "    push dword ptr [esp + 36]\n"     // item (edx at entry)
+    "    push dword ptr [esp + 36]\n"     // effect (eax at entry)
+    "    call _ult_wide_fx\n"
+    "    add esp, 8\n"
+    "    popad\n"
+    "    add esp, 8\n"
+    "    ret\n"
+    ".att_syntax prefix\n"
+);
+extern "C" void ult_wfx_sprite_entry(void), ult_wfx_mud_entry(void);
+
+// Windows NT, supported exe, after ult_wide_apply: the effect sprite calls (8), all checked first
+int ult_wide_fx_apply(void)
+{
+    volatile u8 *p;
+    for (int i = 0; i < 7; i++) {
+        p = (volatile u8 *)k_fx_sprite_sites[i];
+        if (p[0] != 0xe8 || k_fx_sprite_sites[i] + 5 + *(volatile u32 *)(k_fx_sprite_sites[i] + 1) != W_FX_SPRITE) return 0;
+    }
+    p = (volatile u8 *)W_FX_MUD_SITE;
+    if (p[0] != 0xe8 || W_FX_MUD_SITE + 5 + *(volatile u32 *)(W_FX_MUD_SITE + 1) != W_FX_MUD) return 0;
+    int n = 0;
+    for (int i = 0; i < 7; i++) n += patch_call(k_fx_sprite_sites[i], W_FX_SPRITE, ult_wfx_sprite_entry);
+    n += patch_call(W_FX_MUD_SITE, W_FX_MUD, ult_wfx_mud_entry);
+    return n;
+}
+
+#ifdef ULT_TEST
+// tests/game/fx_test.py: apply the effect sprite calls once and set the view's Hor+ factor (16.16)
+extern "C" int __stdcall ult_test_fx(int k16)
+{
+    static int applied;
+    if (!applied) applied = ult_wide_fx_apply();
+    g_view_k16 = k16;
+    return applied;
+}
+#endif
 
 // Windows NT, supported exe (from ult_compat_apply). All sites are checked before any is written.
 int ult_wide_apply(void)

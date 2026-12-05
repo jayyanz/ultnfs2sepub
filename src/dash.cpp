@@ -1225,6 +1225,7 @@ static void dash_setup(void)
 // every race leaked the dash file (about 1.1 to 1.4 MB) until a later race load ran out of memory.
 #if defined(ULT_DEBUG) && !defined(ULT_TEST)
 void ult_wide_race_end(void);   // wide.cpp: render pool peak of the race
+void ult_world_race_end(void);  // debug/worldmeasure.cpp: track blocks, slots and cars of the race
 #endif
 extern "C" void ult_dash_unload(void)
 {
@@ -1235,6 +1236,7 @@ extern "C" void ult_dash_unload(void)
     s_in_race = 0;
     s_unload_tick = GetTickCount(); s_unloaded = 1;
     ult_wide_race_end();
+    ult_world_race_end();
 #endif
     state = 0;                                  // nothing may use the files from here on
     mir_ok = 0;

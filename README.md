@@ -1,4 +1,4 @@
-# ultnfs2se: cockpit view, night driving, widescreen, picture settings and Windows 11 support for Need for Speed II SE (3dfx)
+# ultnfs2se: cockpit view, night driving, widescreen, picture settings, world detail and Windows 11 support for Need for Speed II SE (3dfx)
 
 Need for Speed II Special Edition (1997) shipped with two versions of the game: a software-rendered
 one (`NFS2SEN.EXE`) with a full cockpit view, and a 3dfx Glide one (`NFS2SEA.EXE`) without it. This
@@ -8,8 +8,9 @@ It also brings the software version's hidden night driving (hold N while a race 
 3dfx version on Windows 11, with no 3dfx card, through its own Glide wrapper, with modern gamepads
 (separate triggers, plug in at any time, rumble), widescreen races on any wide screen, and picture
 settings: vsync off or variable refresh, the game's own 480 lines or a CRT monitor filter, sharper
-textures and a wider or narrower view. **v7 is not tested on Windows 95 and 98:** use v4.1 there if
-anything goes wrong (see Requirements).
+textures and a wider or narrower view. The track is drawn twice as far by default, with settings for
+the track's, the other cars' and the mirror's detail and for the fog. **v8 is not tested on Windows 95
+and 98:** use v4.1 there if anything goes wrong (see Requirements).
 
 The game is long out of sale and depends on car manufacturer licences, so a re-release is unlikely. This
 project is about preservation: keeping the best version of the game playable on the hardware it was made for.
@@ -31,9 +32,10 @@ One package works on both platforms: our `glide2x.dll` checks which Windows it i
 
 ### Windows 95 and 98
 
-**v7 is not tested on Windows 95 and 98.** Its new features (widescreen in v6, the picture settings
-in v7) are for Windows 11 only, and on Windows 95 and 98 the game should run as with v4.1, but no
-Windows 98 test was run for v6 or v7. If you have any problem with v7 on Windows 95 or 98, go back to
+**v8 is not tested on Windows 95 and 98.** Its new features (widescreen in v6, the picture settings
+in v7, world detail in v8) are for Windows 11 only, and on Windows 95 and 98 the game should run as
+with v4.1, but no Windows 98 test was run for v6, v7 or v8. If you have any problem with v8 on
+Windows 95 or 98, go back to
 [v4.1](https://github.com/jayyanz/ultnfs2sepub/releases/tag/v4.1), the last release tested there:
 copy its `glide2x.dll` over ours.
 
@@ -72,7 +74,7 @@ else is needed (no registry entries, no disc in the drive afterwards).
 
        attrib -r "C:\Games\Need for Speed II SE\*" /s /d
 
-4. Download `ultnfs2se-v7.zip` from the release and copy everything in it into the game folder:
+4. Download `ultnfs2se-v8.zip` from the release and copy everything in it into the game folder:
    `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `nfs2input.dll`, `SDL3.dll`, `SDL3-LICENSE.txt`,
    `gamecontrollerdb.txt`, `gamecontrollerdb-LICENSE.txt`, `CRT-HYLLIAN-LICENSE.txt`, `nfs2glide.ini`,
    and this `README.md` and `LICENSE`. Leave EA's `EACSND.DLL` where it is.
@@ -173,6 +175,31 @@ with the game closed.
 
 The picture is drawn in 32-bit colour, as since v2 (the original's 16-bit colour banding and dither
 are gone).
+
+## World detail (Windows 11)
+
+All in `nfs2glide.ini`, with the game closed. Of the settings, only `DrawDistance` changes the game's
+picture by default.
+
+- **`DrawDistance`**: how far the track is drawn, as a multiple of the game's own distance (500 units
+  by day): `1.0` to `2.0`, `2.0` the default (about 1,000 units); `1.0` is the original. The extra
+  distance fades into each track's own fog, and the other cars' draw limits grow with it. At night
+  it is 0.4 times the setting, as the game's own night distance is. One player only: split screen
+  keeps the game's distance.
+- **`TrackDetail`**: `1` draws the track's high-detail pieces at every distance (the game uses
+  simpler pieces further away, and puts road lines on high-detail pieces only). `0` (the default) is
+  the game's own.
+- **`CarDetail`**: `1` draws every car with its full model at every distance (the game gives the other
+  cars simpler models further away). `0` (the default) is the game's own.
+- **`MirrorDetail`**: `1` draws the rear-view mirror's track at the main view's detail (`TrackDetail`
+  included). `0` (the default) is the game's own: the mirror always uses its simplest pieces.
+- **`MirrorDistance`**: how far the mirror draws, as a multiple of the game's 100 units: `1.0` (the
+  default) to `10.0`. Never further than the main view at that moment.
+- **`Fog`**: `0` turns the game's distance fog off, day and night (night races then lose their fade to
+  dark). `1` (the default) is the game's fog.
+
+On a wide screen, road lines, track and the other cars at the far left and right are drawn as for the
+picture shown (the game only drew what a 4:3 view needed). Always on; nothing changes at 4:3.
 
 ## Controllers
 
@@ -293,13 +320,13 @@ change to all subfolders and files.
 ## Install on Windows 95 and 98
 
 1. Install the game from the disc as normal, choosing the 3dfx version.
-2. Download `ultnfs2se-v7.zip` from the release and copy `glide2x.dll` into the game folder (the
+2. Download `ultnfs2se-v8.zip` from the release and copy `glide2x.dll` into the game folder (the
    folder with `NFS2SEA.EXE`, by default `C:\Program Files\Electronic Arts\Need For Speed II SE`).
    The other files can go in too: they are only used on Windows 11, so the same folder then also
    works there.
 3. Start the 3dfx version of the game (`NFS2SEA.EXE`). In a race, press **C** to change the camera view: the cockpit view is now one of the views.
 
-v7 is not tested on Windows 95 and 98 (see Requirements): if you have any problem, use v4.1's
+v8 is not tested on Windows 95 and 98 (see Requirements): if you have any problem, use v4.1's
 `glide2x.dll` instead.
 
 On Windows 95 and 98 our `glide2x.dll` passes every Glide call through to your card's own Glide
@@ -336,7 +363,8 @@ race's replay loads to see it at night. Restarting a night race keeps it at nigh
 by day unless N is held again.
 
 For the night race the view distance is set to its shortest and the horizon is off, as in the
-software version; your own view distance and horizon settings are put back when the race ends. The
+software version (on Windows 11 `DrawDistance` still applies: 0.4 times it at night); your own view
+distance and horizon settings are put back when the race ends. The
 in-race view distance keys still work at night; the horizon stays off.
 
 ## Playing without the disc
@@ -363,18 +391,20 @@ The game is back to original. If you backed up a `glide2x.dll` before installing
 
 Each release has two builds, each a zip of the same files:
 
-- **Normal** (`ultnfs2se-v7.zip`): for playing. Writes no logs. The only files it
+- **Normal** (`ultnfs2se-v8.zip`): for playing. Writes no logs. The only files it
   can write are `ultnfs2se_exe.txt` (see Unsupported exe, below), screenshots when you press Page Down (on
   Windows 11), and, on Windows 9x if Windows will not load the Glide driver from the System folder
   directly, `nfs2g3dx.dll`, a copy of that driver it then loads from the game folder instead.
-- **Debug** (`ultnfs2se-v7-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
+- **Debug** (`ultnfs2se-v8-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
   folder in the game folder: `ultnfs2se.log` and `dashlog.txt`, `ultnfs2se_crash.txt` if the game
   crashes or ends itself unexpectedly, and on Windows 11 `nfs2glide.log`, `nfs2snd.log` and
   `nfs2input.log`. Skips the intro movie. Delete the `logs` folder any time. The logs record your PC's set-up, including the
   computer's name and the game folder's path: look them over before posting them anywhere. For
 testing, the debug build also has keys that change settings during a race (Page Up steps through
 test screen shapes; Ctrl+Shift+1 to 7 switch `VSync`, `FrameLimit`, `RenderHeight`, `CRT`,
-`Anisotropic`, `FieldOfView` and `CockpitView`); the normal build only reads `nfs2glide.ini`.
+`Anisotropic`, `FieldOfView` and `CockpitView`; Ctrl+Shift+8, 9 and 0 `TrackDetail`, `CarDetail` and
+`DrawDistance`; Ctrl+Shift+M, B and F `MirrorDetail`, `MirrorDistance` and `Fog`; a short note on
+screen confirms each); the normal build only reads `nfs2glide.ini`.
 
 Use one or the other: the files have the same names, so copy only one build into the game folder.
 
@@ -391,9 +421,9 @@ game runs as normal. The message is not shown again for that exe (it is recorded
   and 98 it is meant for real 3dfx hardware with 3dfx's own drivers; on Windows 11 it brings its own
   wrapper.
 - **Split screen:** the cockpit is not available in two-player split screen.
-- **Widescreen:** on very wide screens (32:9) road lines and pieces of track at the far left and
-  right appear a little late, most visibly into hairpins: the game only draws what a 4:3 view needs
-  at that distance. To be dealt with in a later release (draw distance).
+- **Night at `DrawDistance=2.0`:** across open water (Outback's bay) the road on the far side can show
+  as flat grey strips against the black sky: the track was never modelled to be seen from that far.
+  A few of the game's own track joins leave a thin gap that shows black at night (Outback's sea wall).
 - **Widescreen:** the cockpit mirror's place is set when a race loads; after changing the window's
   shape in a race (Alt+Enter), it is right again from the next race. Tested on a 16:9 screen, with
   the other shapes shown letterboxed or pillarboxed by a test key; not on a real 16:10, 21:9 or 32:9

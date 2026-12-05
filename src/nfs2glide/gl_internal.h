@@ -223,6 +223,11 @@ typedef struct {
     int cfg_render_h;                      /* RenderHeight: internal height (0 = the screen's) */
     int cfg_aniso;                         /* Anisotropic: 0 off, or 2 to 16 samples */
     int cfg_fov;                           /* FieldOfView: 70 to 110 degrees across 4:3, 90 the game's */
+    int cfg_track_detail, cfg_car_detail;  /* TrackDetail, CarDetail (Release 8): 0 the game's, 1 full at every distance */
+    int cfg_draw_distance;                 /* DrawDistance (Release 8) in hundredths, 100 to 200 (the game's 500 units times it), one player */
+    int cfg_mirror_detail;                 /* MirrorDetail (Release 8): 0 the game's (always low), 1 as the main view's track detail */
+    uint32_t fog_mode_game;                /* the fog mode the game last set (Fog=0 draws none) */
+    int cfg_mirror_distance;               /* MirrorDistance (Release 8) in hundredths, 100 to 1000 (the game's 100 units times it) */
     int cfg_crt, cfg_int_scale;            /* CRT filter on; IntegerScale: whole multiples only */
     float crt_p[12];                       /* CRT values: mask, scan, beam min, beam max, boost, gamma in, out, layout (-1 by screen), filter */
     int tearing_ok;                        /* the swap chain allows tearing (VSync=0 and 2 present without waiting) */

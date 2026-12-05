@@ -1,5 +1,38 @@
 # Changelog
 
+## v8 (Release 8): released 5 Dec 2026
+
+World detail on Windows 11. Not tested on Windows 95 and 98 (use v4.1 there if anything goes wrong).
+Full notes: [`docs/release-notes-v8.md`](docs/release-notes-v8.md).
+
+**Added**
+- Windows 11, all in `nfs2glide.ini`:
+  - `DrawDistance` (1.0 to 2.0, default 2.0): the track drawn up to twice as far, fading into the
+    track's own fog; 0.4 times it at night; the other cars' draw limits with it; one player only.
+  - `TrackDetail=1`, `CarDetail=1`: the track's high-detail pieces and every car's full model at every
+    distance (default 0, the game's own).
+  - `MirrorDetail=1` and `MirrorDistance` (1.0 to 10.0): the rear-view mirror at the main view's detail
+    and further (defaults the game's own).
+  - `Fog=0`: no distance fog, day and night (was a debug build setting; default 1).
+- Debug build: keys for the new settings (Ctrl+Shift+8, 9, 0, M, B, F) with a short on-screen note
+  for every debug key; per-race and per-minute world detail counts in the log; `ULTNFS2SE_NIGHT=1` in
+  the environment makes every race a night race, for automated tests.
+
+**Changed**
+- Windows 11: the default draw distance is twice the game's (`DrawDistance=1.0` for the original).
+- Windows 11: the frame's work area is 2.8 MB (four times the game's 700 KB, which some of the game's
+  routines wrote past when a frame needed more); road lines kept for up
+  to 127 track pieces a frame (the game's limit was 10).
+- README and release notes: v8 is not tested on Windows 95 and 98; Windows 98 users are pointed to
+  v4.1.
+
+**Fixed**
+- Windows 11, wide screens: road lines, track pieces and the other cars at the far left and right
+  appeared late or vanished at 21:9 and 32:9 (the game's tests for a 4:3 picture, in six places).
+- Windows 11, wide screens: smoke, mud, gravel, snow and grass thrown up by the wheels were stretched
+  sideways (since v6).
+- Windows 11, wide screens: pieces of sky haze could flash in the wrong place for a frame (since v6).
+
 ## v7 (Release 7): released 28 Nov 2026
 
 Picture settings on Windows 11. Not tested on Windows 95 and 98 (use v4.1 there if anything goes

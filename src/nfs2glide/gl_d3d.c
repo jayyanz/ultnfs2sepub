@@ -24,6 +24,7 @@
 #include <dwmapi.h>
 #include <dxgi1_5.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <math.h>
 
@@ -639,6 +640,10 @@ void d3d_release_textures(void)
     G.bound[0] = G.bound[1] = NULL;
 }
 
+#if NFS2_DEBUG
+static void osd_release(void);
+#endif
+
 void d3d_close(void)
 {
     int i;
@@ -659,6 +664,9 @@ void d3d_close(void)
     REL(vs_main); REL(vs_full); REL(ps_main); REL(ps_clear); REL(ps_lfb); REL(ps_readback); REL(ps_present);
     REL(ps_crt); REL(vs_crt); REL(cb_crt);
     REL(ps_mirror); d3d_mirror_release();
+#if NFS2_DEBUG
+    osd_release();
+#endif
     REL(layout);
     REL(bb_rtv); REL(bb_tex);
     REL(sc);
@@ -1216,10 +1224,110 @@ static void crt_pass(int idx, int vx, int vy, int vw, int vh, const float *p)
 }
 
 #if NFS2_DEBUG
+/* Debug build only (29 Nov 2026, jayyanz): each debug key's new setting shown at the top left of the screen
+ * for 3 seconds, so a toggle can be confirmed without the log. Drawn with GDI into a small texture when the
+ * text changes, then blended over the presented picture after any screenshot (screenshots never show it). */
+static char osd_text[160];
+static DWORD osd_until;
+static int osd_dirty, osd_w, osd_h, osd_out_h;
+static ID3D11Texture2D *osd_tex;
+static ID3D11ShaderResourceView *osd_srv;
+static ID3D11BlendState *osd_bs;
+
+static void osd_release(void) { REL(osd_srv); REL(osd_tex); REL(osd_bs); osd_w = osd_h = 0; }
+
+static void dbg_note(const char *fmt, ...)
+{
+    char line[256];
+    const char *t;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    glog("%s", line);
+    t = strncmp(line, "debug key ", 10) == 0 ? line + 10 : line;
+    snprintf(osd_text, sizeof osd_text, "%s", t);
+    osd_until = GetTickCount() + 3000;
+    osd_dirty = 1;
+}
+
+static int osd_build(int out_h)
+{
+    HDC dc;
+    HFONT f, of;
+    HBITMAP bm, ob;
+    BITMAPINFO bi;
+    uint32_t *px;
+    SIZE sz;
+    int fh = out_h / 28 < 16 ? 16 : out_h / 28, pad = fh / 3, w, h, i, ok = 0;
+    D3D11_TEXTURE2D_DESC td;
+    D3D11_SUBRESOURCE_DATA sd;
+    REL(osd_srv); REL(osd_tex);
+    dc = CreateCompatibleDC(NULL);
+    if (!dc) return 0;
+    f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
+    of = (HFONT)SelectObject(dc, f);
+    GetTextExtentPoint32A(dc, osd_text, (int)strlen(osd_text), &sz);
+    w = sz.cx + 2 * pad; h = sz.cy + 2 * pad;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+    if (bm) {
+        ob = (HBITMAP)SelectObject(dc, bm);
+        memset(px, 0, (size_t)w * h * 4);
+        SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255, 255, 255));
+        TextOutA(dc, pad, pad, osd_text, (int)strlen(osd_text));
+        GdiFlush();
+        for (i = 0; i < w * h; i++) {   /* white text over a 65% black box, premultiplied alpha */
+            uint32_t c = px[i] & 0xff, a = c + ((255 - c) * 166) / 255;
+            px[i] = (a << 24) | (c << 16) | (c << 8) | c;
+        }
+        memset(&td, 0, sizeof td);
+        td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        sd.pSysMem = px; sd.SysMemPitch = w * 4; sd.SysMemSlicePitch = 0;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(dev, &td, &sd, &osd_tex)) &&
+            SUCCEEDED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)osd_tex, NULL, &osd_srv))) ok = 1;
+        SelectObject(dc, ob); DeleteObject(bm);
+    }
+    SelectObject(dc, of); DeleteObject(f); DeleteDC(dc);
+    osd_w = w; osd_h = h; osd_out_h = out_h;
+    if (!osd_bs) {
+        D3D11_BLEND_DESC b;
+        memset(&b, 0, sizeof b);
+        b.RenderTarget[0].BlendEnable = TRUE;
+        b.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE; b.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        b.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+        b.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE; b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        b.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        b.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        if (FAILED(ID3D11Device_CreateBlendState(dev, &b, &osd_bs))) osd_bs = NULL;
+    }
+    return ok && osd_bs;
+}
+
+/* over the back buffer, at the top left of the picture area (vx, vy) */
+static void osd_draw(int vx, int vy, int out_h)
+{
+    int m;
+    if (!osd_text[0] || (int)(GetTickCount() - osd_until) >= 0) return;
+    if ((osd_dirty || out_h != osd_out_h || !osd_srv) && !osd_build(out_h)) { osd_dirty = 0; osd_until = GetTickCount(); return; }
+    osd_dirty = 0;
+    m = out_h / 40;
+    util_bs = osd_bs;
+    util_pass(ps_overlay, bb_rtv, NULL, vx + m, vy + m, osd_w, osd_h, ds_off, NULL, osd_srv, smp_point, NULL, NULL, NULL, NULL);
+    util_bs = NULL;
+}
+#endif
+
+#if NFS2_DEBUG
 /* Debug build only (Release 7 test aid, 28 Nov 2026): Ctrl+Shift+1 to 7 switch the Release 7
  * settings during a run, each logged, so one run covers them all; the normal build reads nfs2glide.ini only.
  *   1 VSync 0, 1, 2   2 FrameLimit 60, 64   3 RenderHeight 0, 480, 960, 1440   4 CRT off, on
  *   5 Anisotropic 0, 8, 16   6 FieldOfView 90, 110, 70   7 CockpitView cropped, 4:3
+ *   8 TrackDetail 0, 1   9 CarDetail 0, 1   0 DrawDistance 1.0, 1.5, 2.0
+ *   M MirrorDetail 0, 1   B MirrorDistance 1.0, 2.5, 5.0, 10.0   F Fog 1, 0 (Release 8)
  * A RenderHeight or CRT change lays the picture out again at once (as Page Up does); the cockpit mirror's
  * place follows a CockpitView change at the next race load. */
 static void dbg_setting_key(int n)
@@ -1229,52 +1337,80 @@ static void dbg_setting_key(int n)
     switch (n) {
     case 1:
         G.cfg_vsync = (G.cfg_vsync + 1) % 3;
-        glog("debug key Ctrl+Shift+1: VSync=%d", G.cfg_vsync);
+        dbg_note("debug key Ctrl+Shift+1: VSync=%d", G.cfg_vsync);
         choose_sync(MonitorFromWindow(G.hwnd, MONITOR_DEFAULTTONEAREST));
         break;
     case 2:
         G.cfg_fps_limit = G.cfg_fps_limit == 64 ? 60 : 64;
-        glog("debug key Ctrl+Shift+2: FrameLimit=%d", G.cfg_fps_limit);
+        dbg_note("debug key Ctrl+Shift+2: FrameLimit=%d", G.cfg_fps_limit);
         choose_sync(MonitorFromWindow(G.hwnd, MONITOR_DEFAULTTONEAREST));
         break;
     case 3:
         for (i = 0; i < 4 && rh[i] != G.cfg_render_h; i++) ;
         G.cfg_render_h = rh[(i + 1) % 4];
         resize_targets(); compute_view();
-        glog("debug key Ctrl+Shift+3: RenderHeight=%d, render target %dx%d", G.cfg_render_h, G.rt_w, G.rt_h);
+        dbg_note("debug key Ctrl+Shift+3: RenderHeight=%d, render target %dx%d", G.cfg_render_h, G.rt_w, G.rt_h);
         break;
     case 4:
         G.cfg_crt = !G.cfg_crt;
         if (G.cfg_crt && !crt_create()) break;
         resize_targets(); compute_view();
-        glog("debug key Ctrl+Shift+4: CRT=%d, render target %dx%d", G.cfg_crt, G.rt_w, G.rt_h);
+        dbg_note("debug key Ctrl+Shift+4: CRT=%d (%s), render target %dx%d", G.cfg_crt, G.cfg_crt ? "on" : "off", G.rt_w, G.rt_h);
         break;
     case 5:
         for (i = 0; i < 3 && an[i] != G.cfg_aniso; i++) ;
         G.cfg_aniso = an[(i + 1) % 3];
-        glog("debug key Ctrl+Shift+5: Anisotropic=%d", G.cfg_aniso);
+        dbg_note("debug key Ctrl+Shift+5: Anisotropic=%d", G.cfg_aniso);
         break;
     case 6:
         for (i = 0; i < 3 && fv[i] != G.cfg_fov; i++) ;
         G.cfg_fov = fv[(i + 1) % 3];
-        glog("debug key Ctrl+Shift+6: FieldOfView=%d (from the next frame's projection)", G.cfg_fov);
+        dbg_note("debug key Ctrl+Shift+6: FieldOfView=%d (from the next frame's projection)", G.cfg_fov);
         break;
     case 7:
         G.cfg_ck43 = !G.cfg_ck43;
-        glog("debug key Ctrl+Shift+7: CockpitView=%s (mirror place from the next race load)", G.cfg_ck43 ? "4:3" : "cropped");
+        dbg_note("debug key Ctrl+Shift+7: CockpitView=%s (mirror place from the next race load)", G.cfg_ck43 ? "4:3" : "cropped");
+        break;
+    case 8:
+        G.cfg_track_detail = !G.cfg_track_detail;
+        dbg_note("debug key Ctrl+Shift+8: TrackDetail=%d (%s)", G.cfg_track_detail, G.cfg_track_detail ? "on" : "off");
+        break;
+    case 9:
+        G.cfg_car_detail = !G.cfg_car_detail;
+        dbg_note("debug key Ctrl+Shift+9: CarDetail=%d (%s)", G.cfg_car_detail, G.cfg_car_detail ? "on" : "off");
+        break;
+    case 0:
+        G.cfg_draw_distance = G.cfg_draw_distance >= 200 ? 100 : G.cfg_draw_distance >= 150 ? 200 : 150;
+        dbg_note("debug key Ctrl+Shift+0: DrawDistance=%d.%02d", G.cfg_draw_distance / 100, G.cfg_draw_distance % 100);
+        break;
+    case 'M':
+        G.cfg_mirror_detail = !G.cfg_mirror_detail;
+        dbg_note("debug key Ctrl+Shift+M: MirrorDetail=%d (%s)", G.cfg_mirror_detail, G.cfg_mirror_detail ? "as the main view" : "the game's");
+        break;
+    case 'F':
+        G.cfg_fog = !G.cfg_fog;
+        G.cb.inv[3] = G.cfg_fog ? G.fog_mode_game : 0;   /* from the next frame (the frame is finished here) */
+        G.dirty = 1;
+        dbg_note("debug key Ctrl+Shift+F: Fog=%d (%s)", G.cfg_fog, G.cfg_fog ? "the game's fog" : "no fog");
+        break;
+    case 'B':
+        G.cfg_mirror_distance = G.cfg_mirror_distance >= 1000 ? 100 : G.cfg_mirror_distance >= 500 ? 1000 : G.cfg_mirror_distance >= 250 ? 500 : 250;
+        dbg_note("debug key Ctrl+Shift+B: MirrorDistance=%d.%02d", G.cfg_mirror_distance / 100, G.cfg_mirror_distance % 100);
         break;
     }
 }
 
 static void dbg_setting_keys(void)
 {
-    static int was[8];
+    static int was[13];
+    static const int extra[3] = { 'M', 'B', 'F' };
     int k, mod, down;
     if (GetForegroundWindow() != G.hwnd) { memset(was, 0, sizeof was); return; }
     mod = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000);
-    for (k = 1; k <= 7; k++) {
-        down = mod && (GetAsyncKeyState('0' + k) & 0x8000);
-        if (down && !was[k]) dbg_setting_key(k);
+    for (k = 0; k < 13; k++) {
+        int key = k < 10 ? '0' + k : extra[k - 10];
+        down = mod && (GetAsyncKeyState(key) & 0x8000);
+        if (down && !was[k]) dbg_setting_key(k < 10 ? k : key);
         was[k] = down;
     }
 }
@@ -1297,7 +1433,7 @@ static void present_rt(int idx, int sync)
             test_asp_i = (test_asp_i + 1) % (int)(sizeof test_asp / sizeof test_asp[0]);
             resize_targets();
             compute_view();
-            glog("test screen shape (Page Up): %s, render target %dx%d", test_asp_name[test_asp_i], G.rt_w, G.rt_h);
+            dbg_note("test screen shape (Page Up): %s, render target %dx%d", test_asp_name[test_asp_i], G.rt_w, G.rt_h);
         }
         was = down;
     }
@@ -1320,6 +1456,9 @@ static void present_rt(int idx, int sync)
                              (G.cfg_dump_frame < 0 && present_count % (uint32_t)(-G.cfg_dump_frame) == 0)))
         dump_backbuffer();
     if (shot_wanted(G.hwnd)) shot_take(dev, ctx, bb_tex, vx, vy, vw, vh);
+#if NFS2_DEBUG
+    osd_draw(vx, vy, vh);
+#endif
     /* VSync=0 and 2: present at once; tearing must be allowed for that in a borderless flip-model window */
     hr = IDXGISwapChain_Present(sc, sync, sync == 0 && G.cfg_vsync != 1 && G.tearing_ok ? DXGI_PRESENT_ALLOW_TEARING : 0);
     if (FAILED(hr)) {

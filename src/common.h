@@ -14,7 +14,7 @@ typedef unsigned char u8;
 #define ULT_EXE_SHA1 "b71687d01966171bcdd5d653a9beaaf028fc1e2d"
 #define ULT_LOG_NAME "ultnfs2se.log"
 extern char g_logdir[];   // "<game folder>\\logs\\" (debug build; empty until ult_log_init), util.cpp
-#define ULT_VERSION  "v7 (Release 7, display and image quality)"
+#define ULT_VERSION  "v8 (Release 8, world detail)"
 #define ULT_SEEN_NAME "ultnfs2se_exe.txt"   // unsupported-exe notice already shown for this hash
 
 // Logs (ultnfs2se.log, dashlog.txt) are written by the debug build only. The normal

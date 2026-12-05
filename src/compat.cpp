@@ -657,6 +657,11 @@ extern "C" void ult_io_report(const char *) {}
 #endif
 
 int ult_wide_apply(void);   // wide.cpp
+int ult_wide_fx_apply(void);   // wide.cpp
+int ult_world_apply(void);  // world.cpp: edge tests widened to the picture shown
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+int ult_world_measure_apply(void);  // debug/worldmeasure.cpp (measurement)
+#endif
 
 void ult_compat_apply(void)
 {
@@ -691,6 +696,11 @@ void ult_compat_apply(void)
 #endif
     g_nt_exit = 1;
     ult_log("compat: widescreen, %d of 13 view and horizon calls hooked (Hor+ through nfs2glide.dll)", ult_wide_apply());
+    ult_log("compat: widescreen, %d of 8 wheel and effect sprite calls hooked (kept at their shape)", ult_wide_fx_apply());
+#if defined(ULT_DEBUG) && !defined(ULT_TEST)
+    ult_world_measure_apply();   // first: world.cpp chains its block renderer entry onto the measurement's
+#endif
+    ult_world_apply();
     ult_log("compat: %d of 7 input fixes (Alt+F4 quits; lock keys left alone; mouse buffer overflow accepted; menu stick at 30%%; menu stick read every frame; force jolt hold-off; SDL gamepads through nfs2input.dll)", input_fixes());
     if (hide_network()) ult_log("compat: modem, serial link and network hidden from the game type choices (no IPX on Windows NT)");
 #ifdef ULT_DEBUG

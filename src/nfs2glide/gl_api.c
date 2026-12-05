@@ -85,7 +85,6 @@ static void load_config(void)
     G.cfg_cull_invert = 0;
     G.cfg_log = NFS2_DEBUG;
     G.cfg_dump_frame = 0;
-    G.cfg_fog = 1;                         /* the game's own table fog, as on a Voodoo */
     G.cfg_hud_clamp = 1;                   /* no outlines round HUD pictures at high resolution (hud_clamp) */
     G.cfg_gamma = 1.0f;
     G.cfg_wide = cfg_int(ini, "Widescreen", 1) != 0;   /* Widescreen=0: the 4:3 picture on any screen */
@@ -117,6 +116,37 @@ static void load_config(void)
     if (G.cfg_aniso > 16) G.cfg_aniso = 16;
     G.cfg_fov = cfg_int(ini, "FieldOfView", 90);          /* across a 4:3 picture; the game's is 90 */
     if (G.cfg_fov < 70 || G.cfg_fov > 110) G.cfg_fov = 90;
+    /* TrackDetail=1, CarDetail=1 (Release 8): the track's high-detail pieces and every car's full model at
+     * every distance; 0 (default) the game's own levels of detail */
+    /* Fog (a release setting from Release 8; debug only before): 1 (default) the game's
+     * own table fog, as on a Voodoo, and our night fog; 0 no fog at all, day or night */
+    G.cfg_fog = cfg_int(ini, "Fog", 1) != 0;
+    G.cfg_track_detail = cfg_int(ini, "TrackDetail", 0) != 0;
+    G.cfg_car_detail = cfg_int(ini, "CarDetail", 0) != 0;
+    /* DrawDistance (Release 8): the game's track draw distance (500 units, 200 at night) times 1.0 to 2.0, one
+     * player only; 2.0 by default, 1.0 the game's own */
+    {
+        char dd[16];
+        double v;
+        GetPrivateProfileStringA("glide", "DrawDistance", "2.0", dd, sizeof dd, ini);
+        v = atof(dd);
+        if (!(v >= 1.0)) v = 1.0;
+        if (v > 2.0) v = 2.0;
+        G.cfg_draw_distance = (int)(v * 100.0 + 0.5);
+    }
+    /* MirrorDetail, MirrorDistance (Release 8): the rear-view mirror's track detail
+     * (0 the game's: always the lowest; 1 as the main view, TrackDetail included) and distance (the game's
+     * 100 units times 1.0 to 10.0, never further than the main view); both default to the game's own */
+    G.cfg_mirror_detail = cfg_int(ini, "MirrorDetail", 0) != 0;
+    {
+        char md[16];
+        double v;
+        GetPrivateProfileStringA("glide", "MirrorDistance", "1.0", md, sizeof md, ini);
+        v = atof(md);
+        if (!(v >= 1.0)) v = 1.0;
+        if (v > 10.0) v = 10.0;
+        G.cfg_mirror_distance = (int)(v * 100.0 + 0.5);
+    }
     G.cfg_crt = cfg_int(ini, "CRT", 0) != 0;
     G.cfg_int_scale = cfg_int(ini, "IntegerScale", 0) != 0;
     {
@@ -145,7 +175,6 @@ static void load_config(void)
     G.cfg_cull_invert = cfg_int(ini, "CullInvert", 0);
     G.cfg_log = cfg_int(ini, "Log", 1);
     G.cfg_dump_frame = cfg_int(ini, "DumpFrame", 0);
-    G.cfg_fog = cfg_int(ini, "Fog", 1);    /* Fog=0: off, for comparisons */
     G.cfg_hud_clamp = cfg_int(ini, "HudClamp", 1);   /* HudClamp=0: as before, for comparisons */
     GetPrivateProfileStringA("glide", "Gamma", "1.0", buf, sizeof buf, ini);
     G.cfg_gamma = (float)atof(buf);
@@ -425,6 +454,21 @@ __declspec(dllexport) int nfs2glide_fov(void)
     return G.cfg_fov;
 }
 
+/* nfs2glide_world (Release 8), asked by glide2x.dll each view: 0 TrackDetail, 1 CarDetail (0 the game's
+ * levels of detail, 1 full at every distance); 2 DrawDistance in hundredths (100 to 200); 3 MirrorDetail;
+ * 4 MirrorDistance in hundredths (100 to 1000) */
+__declspec(dllexport) int nfs2glide_world(int what)
+{
+    switch (what) {
+    case 0: return G.cfg_track_detail;
+    case 1: return G.cfg_car_detail;
+    case 2: return G.cfg_draw_distance;
+    case 3: return G.cfg_mirror_detail;
+    case 4: return G.cfg_mirror_distance;
+    }
+    return 0;
+}
+
 /* nfs2glide_cockpit_oy: the cockpit drop-down's offset (16.16 Glide y units, 0 or less), so glide2x.dll
  * moves the view centre with the art: y 200 -> 200 * (1 / k) + offset */
 #if NFS2_DEBUG
@@ -570,19 +614,19 @@ static int culled(const GrVertex *a, const GrVertex *b, const GrVertex *c)
 
 /* Rain streaks: the game draws each as a small additive quad from its top point, two pixels wide at the
  * bottom, sized in screen pixels; stretched across a wide picture they became long slanted dashes
- * (jayyanz, Proving Grounds at 32:9). A streak starts with a triangle whose first two points are the
- * same (its top); that triangle and the next one from the same top keep their 4:3 shape around the top,
- * which itself is placed across the width like the rest of the scene. The raindrops that land on the
- * screen are the same kind of picture (additive squares drawn right at the eye, w about 1.1) and are kept
- * at their shape around their first corner the same way. */
-static float g_streak_x = -1e9f, g_streak_y = -1e9f;
+ * (jayyanz, Proving Grounds at 32:9). The raindrops that land on the screen and the snowflakes are the
+ * same kind of picture. glide2x.dll tells us when it draws one (nfs2glide_sprite, all the game's weather
+ * pictures, render list type 6); those keep their 4:3 shape around their first corner, which itself is
+ * placed across the width like the rest of the scene.
+ * Release 8: the older guess (an additive triangle whose first two points are the same, the triangles
+ * after it from that point, or one right at the eye) is gone. The game's own clipper makes such triangles
+ * out of far additive polygons cut at the screen edge, and the triangles fanned from the cut corner were
+ * squeezed towards it: a piece of the sky haze in the wrong place for a frame (North Country at 32:9,
+ * jayyanz; Glide recording 5 Dec 2026, 6 frames in 843). */
 static int streak(const GrVertex *a, const GrVertex *b, const GrVertex *c)
 {
-    if (G.sprite && G.layer == 1 && G.wide) return 1;   /* the game's screen quads (weather), told by glide2x.dll */
-    if (G.layer != 1 || !G.wide || !G.view_3d || G.blend_rgb_sf != 1 || G.blend_rgb_df != 4) return 0;   /* SRC_ALPHA, ONE */
-    if (a->x == b->x && a->y == b->y) { g_streak_x = a->x; g_streak_y = a->y; return 1; }
-    if (a->oow > 0.5f && b->oow > 0.5f && c->oow > 0.5f) return 1;   /* raindrops on the windscreen: square, right at the eye */
-    return a->x == g_streak_x && a->y == g_streak_y;
+    (void)a; (void)b; (void)c;
+    return G.sprite && G.layer == 1 && G.wide;   /* the game's screen quads (weather), told by glide2x.dll */
 }
 
 static void unstretch(GrVertex *p, float ax)
@@ -604,7 +648,7 @@ static void tri(const GrVertex *a, const GrVertex *b, const GrVertex *c)
         static int nstreak, nother;
         float x0 = fminf(unsnap(a->x), fminf(unsnap(b->x), unsnap(c->x))), x1 = fmaxf(unsnap(a->x), fmaxf(unsnap(b->x), unsnap(c->x)));
         float y0 = fminf(unsnap(a->y), fminf(unsnap(b->y), unsnap(c->y))), y1 = fmaxf(unsnap(a->y), fmaxf(unsnap(b->y), unsnap(c->y)));
-        int is = G.sprite || (a->x == b->x && a->y == b->y) || (a->x == g_streak_x && a->y == g_streak_y) || (a->oow > 0.5f && b->oow > 0.5f && c->oow > 0.5f);
+        int is = G.sprite;
         if (is && !nstreak++) glog("widescreen: screen quads (rain, snow, screen drops) seen, kept at their 4:3 shape (first at %.0f,%.0f)", x0, y0);
         else if (!is && x1 - x0 < 32 && y1 - y0 < 32 && nother < 12) {
             nother++;
@@ -1216,8 +1260,10 @@ void GAPI grClipWindow(FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy)
  * (GR_FOG_WITH_TABLE) is drawn in the shader; the other modes are not used by this game. */
 void GAPI grFogMode(FxI32 mode)
 {
-    uint32_t m = G.cfg_fog ? (uint32_t)mode : 0;
+    uint32_t m;
     LOCK();
+    G.fog_mode_game = (uint32_t)mode;      /* kept, so a Fog change during a race (debug key) applies at once */
+    m = G.cfg_fog ? (uint32_t)mode : 0;
     if (G.cb.inv[3] != m) { d3d_flush(); G.cb.inv[3] = m; G.dirty = 1; }
 #if NFS2_DEBUG
     {

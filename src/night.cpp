@@ -125,6 +125,17 @@ extern "C" void ult_night_after_horizon(void)
     // replay. A restart does not reload the track, so it keeps the race as it was.
     int replay = GAME_U32(G_REPLAY) != 0;
     int held = GAME_U8(G_KEY_N) != 0;
+#ifdef ULT_DEBUG
+    // Test aid (debug builds only): ULTNFS2SE_NIGHT=1 in the environment makes every race a night
+    // race, as if N were held, so automated runs need not hold a key through loading.
+    {
+        char v[4];
+        if (!held && GetEnvironmentVariableA("ULTNFS2SE_NIGHT", v, sizeof v) == 1 && v[0] == '1') {
+            held = 1;
+            ult_log("night: ULTNFS2SE_NIGHT=1 (debug test aid), treated as N held");
+        }
+    }
+#endif
     int night = held || (replay && g_last_race_night);
     if (!replay) g_last_race_night = held;
     if (night) {

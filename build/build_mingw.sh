@@ -26,7 +26,7 @@ fi
 # export names exactly as the game asks for them: _name@N
 { echo "LIBRARY glide2x.dll"; echo "EXPORTS";
   sed -n 's/^GLIDE_FN(\([A-Za-z0-9]*\), *\([0-9]*\)).*/    _\1@\2 = \1@\2/p' src/glide_exports.h
-  if [ -n "$ULT_TEST" ]; then printf '    ult_test_apply = ult_test_apply@8\n    ult_test_base = ult_test_base@0\n    ult_test_night_table = ult_test_night_table@0\n'; fi; } > $OUT/glide2x.def
+  if [ -n "$ULT_TEST" ]; then printf '    ult_test_apply = ult_test_apply@8\n    ult_test_base = ult_test_base@0\n    ult_test_night_table = ult_test_night_table@0\n    ult_test_world = ult_test_world@8\n    ult_test_fx = ult_test_fx@4\n    ult_test_dd = ult_test_dd@12\n'; fi; } > $OUT/glide2x.def
 $CXX -O2 -march=i586 -mtune=pentium2 -masm=att -fno-exceptions -fno-rtti -fexcess-precision=standard -fwrapv -fno-strict-aliasing -mpreferred-stack-boundary=2 -fno-asynchronous-unwind-tables \
      -fno-stack-protector -ffreestanding -fno-builtin -Wall -Wno-unused-function $DEFS -shared -nostdlib \
      -o $OUT/glide2x.dll src/*.cpp ${ULT_DEBUG:+src/debug/*.cpp} $OUT/glide2x.def \
