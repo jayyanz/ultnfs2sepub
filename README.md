@@ -18,6 +18,25 @@ project is about preservation: keeping the best version of the game playable on 
 **Unofficial.** Not affiliated with or endorsed by Electronic Arts. You need your own copy of the
 game. No EA code, data or art is included in this project or its downloads.
 
+## Screenshots
+
+Taken on Windows 11 with v8.
+
+![Night race in the rain, chase view, 32:9](docs/screenshots/night-chase-32x9.jpg)
+*Night race in the rain, chase view, on a 32:9 screen.*
+
+![Cockpit view at night with the CRT filter, 4:3](docs/screenshots/cockpit-night-4x3-crt.jpg)
+*The cockpit view on the 3dfx version, at night, with the CRT filter, at 4:3.*
+
+![Cockpit view at night with the CRT filter, 16:9](docs/screenshots/cockpit-night-16x9-crt.jpg)
+*The same cockpit in widescreen, 16:9, with the rear-view mirror in the dash glass.*
+
+![Two-player split screen, 32:9](docs/screenshots/split-screen-32x9.jpg)
+*Two-player split screen on a 32:9 screen.*
+
+![Low in-car view through a tunnel, 16:9](docs/screenshots/bumper-view-16x9.jpg)
+*Low in-car view at 16:9, with the mirror box at the top right.*
+
 ## Requirements
 
 One package works on both platforms: our `glide2x.dll` checks which Windows it is running on.
