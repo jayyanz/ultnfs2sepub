@@ -15,7 +15,7 @@ body:
     attributes:
       label: Patch build
       description: Release or pre-release name, normal or debug build
-      placeholder: "v8 debug"
+      placeholder: "v9 debug"
     validations:
       required: true
   - type: input

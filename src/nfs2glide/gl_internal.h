@@ -211,6 +211,8 @@ typedef struct {
     int cfg_width, cfg_height, cfg_windowed, cfg_vsync, cfg_linear, cfg_cull_invert;
     int cfg_fps_limit, cfg_log, cfg_dump_frame, cfg_menu_linear, cfg_fog;
     int cfg_hud_clamp;      /* HUD pictures sampled inside their own rectangle (hud_clamp in gl_api.c) */
+    int cfg_night;          /* Night (Release 9): races at night, set on the location page */
+    int safe_mode;          /* Shift held at start: default display settings this run (Release 9) */
     int cfg_wide;           /* Widescreen=1 (default): Hor+ on screens and windows wider than 4:3 */
     float cfg_hud_scale;    /* HudScale (default 1.0): size of the HUD, each piece towards its own anchor */
     int cfg_ck43;           /* CockpitView=4:3: the cockpit view drawn 4:3 in the centred box (other views wide);
@@ -333,6 +335,7 @@ void d3d_lfb_upload(int buf, int x, int y, int w, int h); /* shadow -> GPU */
 int  d3d_mirror_mask(int x, int y, int w, int h, const unsigned char *m, int src_x); /* native mirror */
 int  d3d_mirror_save(void);
 int  d3d_mirror_restore(void);
+int  d3d_box_keep(int op);
 void d3d_mirror_release(void);
 TexEntry *d3d_tex_get(int tmu, FxU32 addr, const GrTexInfo *info);
 void d3d_tex_invalidate(int tmu, FxU32 addr, FxU32 size);
@@ -345,14 +348,21 @@ extern volatile LONG g_watch_last_call, g_watch_swap_tid;
 void watch_start(void);
 void watch_stop(void);
 #define WATCH_CALL() (g_watch_last_call = (LONG)GetTickCount())
+/* frame stats counters (gl_api.c frame_stats): what a frame costs, logged with the frame rate */
+extern struct fstat_t { unsigned lfb_lock[2], lfb_unlock_w[2], read_region, write_region, readback, tex_dl, tris, clears;
+                        double readback_ms, swap_ms, unlock_ms; } g_fs;
+#define FSI(stmt) do { stmt; } while (0)
 #else
 #define WATCH_CALL() ((void)0)
+#define FSI(stmt) ((void)0)
 #endif
 
 /* window glue (gl_win.c) */
 void win_attach(HWND hwnd);
 void win_detach(void);
 void win_poll_keys(void);
+void win_apply_window(void);   /* Release 9 options menu: Windowed or the window size changed */
+int  d3d_setting_applied(int id);   /* Release 9 options menu: lay out or pace again after a display setting changed */
 
 /* texture helpers (gl_api.c) */
 void tex_dims(FxI32 lod, FxI32 aspect, int *w, int *h);

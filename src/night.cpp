@@ -41,7 +41,9 @@ static const u8 night_table[64] = {
 typedef void (__stdcall *fog1_t)(u32);
 
 static int g_night;              // 1 from the N check until race end
-static int g_last_race_night;    // the last race (not a replay) was a night race
+int g_rpy_night;                 // the replay in replay.rpy is of a night race: the last race's, or a saved
+                                 // replay's from its side file (Release 9, menu.cpp)
+extern "C" int ult_menu_night(void);   // menu.cpp: the location page's night setting (0 without the menu)
 static int g_fog_on;             // our fog functions are in the game's pointers
 static int g_settings_saved;     // view distance and horizon display saved at race set-up
 static u32 g_saved_colour, g_saved_table, g_saved_mode;
@@ -120,9 +122,10 @@ extern "C" void ult_night_after_horizon(void)
         ult_night_race_end();
         ULT_WHERE("night check");
     }
-    // A replay of a night race is shown at night; N held also works.
-    // Only within one game session: whether the last race was at night is not saved with the
-    // replay. A restart does not reload the track, so it keeps the race as it was.
+    // A replay of a night race is shown at night; N held also works. Release 9: night can also be set on
+    // the location page, and a saved replay keeps its night state in a side file (menu.cpp), so a
+    // replay viewed after a restart is right too. A restart does not reload the track, so it keeps the
+    // race as it was.
     int replay = GAME_U32(G_REPLAY) != 0;
     int held = GAME_U8(G_KEY_N) != 0;
 #ifdef ULT_DEBUG
@@ -136,8 +139,9 @@ extern "C" void ult_night_after_horizon(void)
         }
     }
 #endif
-    int night = held || (replay && g_last_race_night);
-    if (!replay) g_last_race_night = held;
+    int menu = !replay && ult_menu_night();
+    int night = held || menu || (replay && g_rpy_night);
+    if (!replay) g_rpy_night = held || menu;
     if (night) {
         g_night = 1;
         fog_install();
@@ -145,7 +149,7 @@ extern "C" void ult_night_after_horizon(void)
         GAME_U32(G_HRZ_BLACK) = 1;
         GAME_U32(G_HRZ_BACK) = 0;
         ult_log(held ? (replay ? "night: N held, night replay" : "night: N held, night race")
-                     : "night: replay of a night race, night");
+                     : menu ? "night: night race (location page)" : "night: replay of a night race, night");
     }
     ULT_WHERE(0);
 }

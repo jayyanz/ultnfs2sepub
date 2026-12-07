@@ -9,6 +9,7 @@
  * Functions the game never calls are generated as stubs (gl_stubs.c).
  */
 #include "gl_internal.h"
+#include "../menu_settings.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -122,6 +123,7 @@ static void load_config(void)
      * own table fog, as on a Voodoo, and our night fog; 0 no fog at all, day or night */
     G.cfg_fog = cfg_int(ini, "Fog", 1) != 0;
     G.cfg_track_detail = cfg_int(ini, "TrackDetail", 0) != 0;
+    G.cfg_night = cfg_int(ini, "Night", 0) != 0;      /* Night (Release 9): the location page's night setting */
     G.cfg_car_detail = cfg_int(ini, "CarDetail", 0) != 0;
     /* DrawDistance (Release 8): the game's track draw distance (500 units, 200 at night) times 1.0 to 2.0, one
      * player only; 2.0 by default, 1.0 the game's own */
@@ -163,6 +165,14 @@ static void load_config(void)
     if (G.cfg_windowed) {                  /* window size; full screen always uses the desktop */
         G.cfg_width = cfg_int(ini, "Width", 0);
         G.cfg_height = cfg_int(ini, "Height", 0);
+    }
+    /* Safe mode (Release 9): Shift held while the game starts gives this run the default
+     * display settings (borderless full screen, widescreen on, the screen's height, vsync on), in case the
+     * saved ones cannot be shown; nfs2glide.ini is not changed */
+    if (GetAsyncKeyState(VK_SHIFT) & 0x8000) {
+        G.safe_mode = 1;
+        G.cfg_windowed = 0; G.cfg_width = 0; G.cfg_height = 0;
+        G.cfg_wide = 1; G.cfg_render_h = 0; G.cfg_vsync = 1;
     }
     if (!NFS2_DEBUG) return;
     /* Width and Height are the window size only, in every build (full screen always uses the
@@ -469,6 +479,192 @@ __declspec(dllexport) int nfs2glide_world(int what)
     return 0;
 }
 
+/* nfs2glide_setting (Release 9): the options menu (glide2x.dll's pages) reads, sets and saves the settings
+ * of nfs2glide.ini through this one export. ids and ops: src/menu_settings.h. A set is applied at once
+ * (d3d_setting_applied: the picture laid out again, the pacing chosen again, the window switched on its own
+ * thread); the menu decides when to save (DONE, or Keep after Apply). */
+static const char *const ms_key[MS_COUNT] = {
+    "Windowed", "Width", "Widescreen", "RenderHeight", "VSync", "FrameLimit", "HudScale", "MirrorBelowHud",
+    "CRT", "IntegerScale", "Anisotropic", "FieldOfView", "DrawDistance", "TrackDetail", "CarDetail",
+    "MirrorDetail", "MirrorDistance", "Fog", "Night", "CockpitView"
+};
+static const int ms_def[MS_COUNT] = { 0, 1280, 1, 0, 1, 60, 100, 1, 0, 0, 0, 90, 200, 0, 0, 0, 100, 1, 0, 0 };
+
+static int *ms_int(int id)
+{
+    switch (id) {
+    case MS_WINDOWED: return &G.cfg_windowed;
+    case MS_WIDESCREEN: return &G.cfg_wide;
+    case MS_RENDER_H: return &G.cfg_render_h;
+    case MS_VSYNC: return &G.cfg_vsync;
+    case MS_FRAME_LIMIT: return &G.cfg_fps_limit;
+    case MS_MIRROR_DROP: return &G.cfg_mirror_drop;
+    case MS_CRT: return &G.cfg_crt;
+    case MS_INT_SCALE: return &G.cfg_int_scale;
+    case MS_ANISO: return &G.cfg_aniso;
+    case MS_FOV: return &G.cfg_fov;
+    case MS_DRAW_DIST: return &G.cfg_draw_distance;
+    case MS_TRACK_DETAIL: return &G.cfg_track_detail;
+    case MS_CAR_DETAIL: return &G.cfg_car_detail;
+    case MS_MIRROR_DETAIL: return &G.cfg_mirror_detail;
+    case MS_MIRROR_DIST: return &G.cfg_mirror_distance;
+    case MS_FOG: return &G.cfg_fog;
+    case MS_NIGHT: return &G.cfg_night;
+    case MS_COCKPIT_43: return &G.cfg_ck43;
+    }
+    return NULL;
+}
+
+static int ms_get(int id)
+{
+    int *p;
+    if (id == MS_WINDOW_W) return G.cfg_width > 0 ? G.cfg_width : 1280;
+    if (id == MS_HUD_SCALE) return (int)(G.cfg_hud_scale * 100.0f + 0.5f);
+    p = ms_int(id);
+    return p ? *p : 0;
+}
+
+/* the ini's own limits (load_config) */
+static int ms_clamp(int id, int v)
+{
+    switch (id) {
+    case MS_WINDOWED: case MS_WIDESCREEN: case MS_MIRROR_DROP: case MS_CRT: case MS_INT_SCALE:
+    case MS_TRACK_DETAIL: case MS_CAR_DETAIL: case MS_MIRROR_DETAIL: case MS_FOG: case MS_NIGHT: case MS_COCKPIT_43:
+        return v != 0;
+    case MS_WINDOW_W: return v < FB_W ? FB_W : v > 7680 ? 7680 : v;
+    case MS_RENDER_H: return v < FB_H ? 0 : v;
+    case MS_VSYNC: return v < 0 || v > 2 ? 1 : v;
+    case MS_FRAME_LIMIT: return v >= 64 ? 64 : 60;
+    case MS_HUD_SCALE: return v < 25 ? 25 : v > 200 ? 200 : v;
+    case MS_ANISO: return v < 2 ? 0 : v > 16 ? 16 : v;
+    case MS_FOV: return v < 70 ? 70 : v > 110 ? 110 : v;
+    case MS_DRAW_DIST: return v < 100 ? 100 : v > 200 ? 200 : v;
+    case MS_MIRROR_DIST: return v < 100 ? 100 : v > 1000 ? 1000 : v;
+    }
+    return v;
+}
+
+static void ms_put(int id, int v)
+{
+    int *p;
+    if (id == MS_WINDOW_W) { G.cfg_width = v; G.cfg_height = v * 3 / 4; return; }
+    if (id == MS_HUD_SCALE) { G.cfg_hud_scale = (float)v / 100.0f; return; }
+    p = ms_int(id);
+    if (p) *p = v;
+}
+
+/* the value as the ini writes it: hundredths as "2.0", "1.25" */
+static void ms_text(int id, int v, char *out, int n)
+{
+    if (id == MS_COCKPIT_43) { _snprintf(out, n, "%s", v ? "4:3" : "cropped"); out[n - 1] = 0; return; }
+    if (id == MS_HUD_SCALE || id == MS_DRAW_DIST || id == MS_MIRROR_DIST) {
+        if (v % 10) _snprintf(out, n, "%d.%02d", v / 100, v % 100);
+        else _snprintf(out, n, "%d.%d", v / 100, v % 100 / 10);
+    } else _snprintf(out, n, "%d", v);
+    out[n - 1] = 0;
+}
+
+static int setting_locked(int id, int op, int value);
+/* the menu calls this on the game's thread, outside any Glide call: under the lock, as the front-buffer
+ * flush thread presents from the render targets a setting can rebuild */
+__declspec(dllexport) int nfs2glide_setting(int id, int op, int value)
+{
+    int r;
+    LOCK();
+    r = setting_locked(id, op, value);
+    UNLOCK();
+    return r;
+}
+static int setting_locked(int id, int op, int value)
+{
+    if (op == MSO_DESKTOP_H) {
+        MONITORINFO mi;
+        mi.cbSize = sizeof mi;
+        if (G.hwnd && GetMonitorInfoA(MonitorFromWindow(G.hwnd, MONITOR_DEFAULTTOPRIMARY), &mi))
+            return mi.rcMonitor.bottom - mi.rcMonitor.top;
+        return GetSystemMetrics(SM_CYSCREEN);
+    }
+    if (id < 0 || id >= MS_COUNT) return 0;
+    switch (op) {
+    case MSO_GET: return ms_get(id);
+    case MSO_DEFAULT: return ms_def[id];
+    case MSO_SET: {
+        int old = ms_get(id), v = ms_clamp(id, value);
+        if (v == old) return v;
+        ms_put(id, v);
+#if NFS2_DEBUG
+        {   /* test aid: NFS2_MENU_REFUSE=<id> makes that setting's change fail, to see the fail back */
+            char b[8];
+            if (GetEnvironmentVariableA("NFS2_MENU_REFUSE", b, sizeof b) && atoi(b) == id) {
+                glog("options menu: %s %d refused (NFS2_MENU_REFUSE test)", ms_key[id], v);
+                ms_put(id, old);
+                d3d_setting_applied(id);
+                return old;
+            }
+        }
+#endif
+        if (!d3d_setting_applied(id)) {
+            glog("options menu: %s %d could not be applied; back to %d", ms_key[id], v, old);
+            ms_put(id, old);
+            d3d_setting_applied(id);
+            return old;
+        }
+        glog("options menu: %s %d", ms_key[id], v);
+        return v;
+    }
+    case MSO_SAVE: {
+        char ini[MAX_PATH], t[16];
+        _snprintf(ini, sizeof ini, "%snfs2glide.ini", g_dir);
+        ms_text(id, ms_get(id), t, sizeof t);
+        if (!WritePrivateProfileStringA("glide", ms_key[id], t, ini)) { glog("options menu: could not write %s to nfs2glide.ini", ms_key[id]); return 0; }
+        if (id == MS_WINDOW_W) {
+            ms_text(MS_WINDOW_W, ms_get(MS_WINDOW_W) * 3 / 4, t, sizeof t);
+            WritePrivateProfileStringA("glide", "Height", t, ini);
+        }
+        return 1;
+    }
+    }
+    return 0;
+}
+
+/* nfs2glide_replay_night (Release 9): a saved replay's night state, kept in a side file next to it
+ * (replay001.rpy -> replay001.ini, [replay] Night=0 or 1), so EA's replay file is never changed.
+ * op 0: read (0 or 1; 0 when there is no side file); 1: write night (only if the replay file exists);
+ * 2: delete the side file. rpy is the game's path to the replay. */
+static int side_path(const char *rpy, char *out, int n)
+{
+    char full[MAX_PATH];
+    int l;
+    if (!rpy || !rpy[0] || !GetFullPathNameA(rpy, sizeof full, full, NULL)) return 0;
+    l = (int)strlen(full);
+    if (l < 4 || l + 1 > n || _stricmp(full + l - 4, ".rpy")) return 0;
+    memcpy(out, full, l + 1);
+    memcpy(out + l - 4, ".ini", 5);
+    return 1;
+}
+
+__declspec(dllexport) int nfs2glide_replay_night(int op, const char *rpy, int night)
+{
+    char side[MAX_PATH];
+    if (!side_path(rpy, side, sizeof side)) return 0;
+    switch (op) {
+    case 0: {
+        int v = GetPrivateProfileIntA("replay", "Night", 0, side) != 0;
+        glog("replay %s: %s", rpy, v ? "night (side file)" : "day");
+        return v;
+    }
+    case 1:
+        if (GetFileAttributesA(rpy) == INVALID_FILE_ATTRIBUTES) return 0;
+        if (!WritePrivateProfileStringA("replay", "Night", night ? "1" : "0", side)) return 0;
+        glog("replay %s saved: %s (side file)", rpy, night ? "night" : "day");
+        return 1;
+    case 2:
+        DeleteFileA(side);
+        return 1;
+    }
+    return 0;
+}
+
 /* nfs2glide_cockpit_oy: the cockpit drop-down's offset (16.16 Glide y units, 0 or less), so glide2x.dll
  * moves the view centre with the art: y 200 -> 200 * (1 / k) + offset */
 #if NFS2_DEBUG
@@ -535,6 +731,17 @@ __declspec(dllexport) int nfs2glide_mirror_restore(void)
     int r;
     LOCK();
     r = d3d_mirror_restore();
+    UNLOCK();
+    return r;
+}
+
+/* The game's 3dfx mirror box, when the cockpit view shows it, stays in front of the cockpit art: op 0 before
+ * the dash is drawn (saves the box's picture, 1 if there was one this frame), op 1 after it (puts it back). */
+__declspec(dllexport) int nfs2glide_box_keep(int op)
+{
+    int r;
+    LOCK();
+    r = d3d_box_keep(op);
     UNLOCK();
     return r;
 }
@@ -946,6 +1153,7 @@ void GAPI grGlideShamelessPlug(FxBool on) { (void)on; }
 void GAPI grBufferClear(FxU32 color, FxU32 alpha, FxU32 depth)
 {
     LOCK();
+    FSI(g_fs.clears++);
     if (G.open) d3d_clear(color, alpha, depth);
     UNLOCK();
 }
@@ -954,6 +1162,7 @@ void GAPI grBufferClear(FxU32 color, FxU32 alpha, FxU32 depth)
 /* Debug: frame timing once a minute, so smoothness and game speed can be checked from the log
  * (for testing). Time between the game's buffer swaps; loading screens show as long
  * frames, so the count over 100 ms is mostly loading. */
+struct fstat_t g_fs;
 static void frame_stats(void)
 {
     static double minute_start, last, longest;
@@ -967,11 +1176,22 @@ static void frame_stats(void)
     } else minute_start = now;
     last = now;
     frames++;
-    if (now - minute_start >= 60000.0) {
-        double secs = (now - minute_start) / 1000.0;
-        glog("last minute: %u frames (%.1f a second), longest %.0f ms, %u over 34 ms, %u over 100 ms",
-             frames, frames / secs, longest, over34, over100);
-        minute_start = now; frames = over34 = over100 = 0; longest = 0;
+    {   /* NFS2_STATS_SECS=<n>: every n seconds instead of every minute */
+        static double every;
+        if (every == 0) { char b[16]; every = GetEnvironmentVariableA("NFS2_STATS_SECS", b, sizeof b) && atoi(b) > 0 ? atoi(b) * 1000.0 : 60000.0; }
+        if (now - minute_start >= every) {
+            double secs = (now - minute_start) / 1000.0;
+            glog("last %s: %u frames (%.1f a second), longest %.0f ms, %u over 34 ms, %u over 100 ms",
+                 every == 60000.0 ? "minute" : "interval", frames, frames / secs, longest, over34, over100);
+            glog("  a frame: LFB locks front %.1f back %.1f, write unlocks front %.1f back %.1f (%.2f ms), region reads %.1f writes %.1f, "
+                 "GPU read-backs %.2f (%.2f ms), texture loads %.1f, triangles %.0f, clears %.1f, swap %.2f ms",
+                 g_fs.lfb_lock[0] / (double)frames, g_fs.lfb_lock[1] / (double)frames, g_fs.lfb_unlock_w[0] / (double)frames,
+                 g_fs.lfb_unlock_w[1] / (double)frames, g_fs.unlock_ms / frames, g_fs.read_region / (double)frames,
+                 g_fs.write_region / (double)frames, g_fs.readback / (double)frames, g_fs.readback_ms / frames,
+                 g_fs.tex_dl / (double)frames, g_fs.tris / (double)frames, g_fs.clears / (double)frames, g_fs.swap_ms / frames);
+            memset(&g_fs, 0, sizeof g_fs);
+            minute_start = now; frames = over34 = over100 = 0; longest = 0;
+        }
     }
 }
 #endif
@@ -984,7 +1204,11 @@ void GAPI grBufferSwap(int interval)
     watch_start();
     frame_stats();
 #endif
+#if NFS2_DEBUG
+    { double t0 = gnow_ms(); if (G.open) d3d_swap(interval); g_fs.swap_ms += gnow_ms() - t0; }
+#else
     if (G.open) d3d_swap(interval);
+#endif
     UNLOCK();
 }
 
@@ -1005,6 +1229,7 @@ void GAPI grRenderBuffer(FxI32 buffer)
 void GAPI grDrawTriangle(const GrVertex *a, const GrVertex *b, const GrVertex *c)
 {
     LOCK();
+    FSI(g_fs.tris++);
     if (G.open) tri(a, b, c);
     UNLOCK();
 }
@@ -1364,6 +1589,7 @@ void GAPI grTexDownloadMipMap(FxI32 tmu, FxU32 start, FxU32 evenOdd, GrTexInfo *
     (void)evenOdd;
     if (tmu < 0 || tmu >= NUM_TMUS || !info || !info->data) return;
     LOCK();
+    FSI(g_fs.tex_dl++);
     size = tex_mem_required(info->smallLod, info->largeLod, info->aspectRatio, info->format);
     if (start + size <= TMU_MEM_SIZE && G.tmu_mem[tmu]) {
         /* source data is the levels packed without padding; copy each level to its padded slot */
@@ -1525,6 +1751,7 @@ FxBool GAPI grLfbLock(FxI32 type, FxI32 buffer, FxI32 writeMode, FxI32 origin, F
         return 1;
     }
     buf = buffer == GR_BUFFER_FRONTBUFFER ? 0 : 1;
+    FSI(g_fs.lfb_lock[buf]++);
     if (G.open) {
         d3d_flush();
         if (G.gpu_newer[buf]) d3d_lfb_sync_to_shadow(buf);
@@ -1586,11 +1813,16 @@ FxBool GAPI grLfbUnlock(FxI32 type, FxI32 buffer)
             }
             G.lock_write_mode = GR_LFBWRITEMODE_565;
         }
+#if NFS2_DEBUG
+        double t0 = gnow_ms();
+        g_fs.lfb_unlock_w[buf]++;
+#endif
         if (G.open) d3d_lfb_upload(buf, 0, 0, FB_W, FB_H);
         if (buf == 0) {
             G.front_dirty = 1;
             d3d_present_front_if_needed(0);
         }
+        FSI(g_fs.unlock_ms += gnow_ms() - t0);
     }
     UNLOCK();
     return 1;
@@ -1602,6 +1834,7 @@ FxBool GAPI grLfbReadRegion(FxI32 src, FxU32 x, FxU32 y, FxU32 w, FxU32 h, FxU32
     FxU32 row;
     if (src == GR_BUFFER_AUXBUFFER || !dst || x + w > FB_W || y + h > FB_H) return 0;
     LOCK();
+    FSI(g_fs.read_region++);
     if (G.open) { d3d_flush(); if (G.gpu_newer[buf] || G.shadow_ck[buf] != lfb_ck()) d3d_lfb_sync_to_shadow(buf); }
     for (row = 0; row < h; row++)
         memcpy((uint8_t *)dst + row * stride, G.shadow[buf] + (y + row) * FB_W + x, w * 2);
@@ -1614,6 +1847,7 @@ FxBool GAPI grLfbWriteRegion(FxI32 dstbuf, FxU32 x, FxU32 y, FxI32 fmt, FxU32 w,
     int buf = dstbuf == GR_BUFFER_FRONTBUFFER ? 0 : 1;
     FxU32 row, col;
     if (dstbuf == GR_BUFFER_AUXBUFFER || !src || x + w > FB_W || y + h > FB_H) return 0;
+    FSI(g_fs.write_region++);
     LOCK();
     if (G.open) { d3d_flush(); if (G.gpu_newer[buf] || G.shadow_ck[buf] != lfb_ck()) d3d_lfb_sync_to_shadow(buf); }
     for (row = 0; row < h; row++) {

@@ -401,12 +401,20 @@ __asm__(
 // repeats (400 ms, then every 150 ms).
 #define MENU_REPEAT_FIRST_MS 400
 #define MENU_REPEAT_MS       150
+extern "C" void __cdecl ult_mt_begin3(int what), ult_mt_end(int what);   // menu.cpp: debug timing
 extern "C" u32 __attribute__((used)) ult_menu_stick(void)
 {
     static u32 last, next;
+    static DWORD polled;
     u32 code;
-    __asm__ volatile("call *%1" : "=a"(code) : "r"(0x405a50u) : "memory", "cc");
     DWORD now = GetTickCount();
+    // the menu loop runs this tens of thousands of times a second (each a joystick read through
+    // DirectInput and nfs2input.dll): once per clock tick (about 64 a second) is plenty
+    if (now == polled) return 0;
+    polled = now;
+    ult_mt_begin3(2);
+    __asm__ volatile("call *%1" : "=a"(code) : "r"(0x405a50u) : "memory", "cc");
+    ult_mt_end(2);
     if (!code) {
 #ifdef ULT_DEBUG
         if (last) ult_log("menu stick: released");
@@ -659,6 +667,8 @@ extern "C" void ult_io_report(const char *) {}
 int ult_wide_apply(void);   // wide.cpp
 int ult_wide_fx_apply(void);   // wide.cpp
 int ult_world_apply(void);  // world.cpp: edge tests widened to the picture shown
+int ult_menu_apply(void);   // menu.cpp: the options menu (Release 9)
+int ult_ckview_apply(void); // ckview.cpp: both cockpit views in the camera cycle (Release 9)
 #if defined(ULT_DEBUG) && !defined(ULT_TEST)
 int ult_world_measure_apply(void);  // debug/worldmeasure.cpp (measurement)
 #endif
@@ -701,6 +711,8 @@ void ult_compat_apply(void)
     ult_world_measure_apply();   // first: world.cpp chains its block renderer entry onto the measurement's
 #endif
     ult_world_apply();
+    ult_menu_apply();
+    ult_ckview_apply();
     ult_log("compat: %d of 7 input fixes (Alt+F4 quits; lock keys left alone; mouse buffer overflow accepted; menu stick at 30%%; menu stick read every frame; force jolt hold-off; SDL gamepads through nfs2input.dll)", input_fixes());
     if (hide_network()) ult_log("compat: modem, serial link and network hidden from the game type choices (no IPX on Windows NT)");
 #ifdef ULT_DEBUG

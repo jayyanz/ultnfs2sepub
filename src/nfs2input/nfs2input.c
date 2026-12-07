@@ -128,7 +128,8 @@ static CRITICAL_SECTION g_cs;
 static int g_sdl_state;                 /* 0 not tried, 1 ready, -1 failed */
 static SDL_Gamepad *g_pad[NPADS];
 static double g_last_update, g_last_scan;
-static int g_rumble = 1;                /* nfs2glide.ini [input] Rumble */
+static int g_rumble = 1;                /* nfs2glide.ini [input] Rumble, as read at start-up */
+static int g_rumble_live = 1;           /* the options menu's rumble (Release 9): 0 sends no rumble from now on */
 static int g_real_ff;                   /* a real force feedback device is listed before the gamepads */
 
 static int load_sdl(void)
@@ -635,7 +636,7 @@ static void rumble_update(VPad *v, SDL_Gamepad *g)
     int i;
     if (!v->ff) return;
     v->last_read_t = t;
-    if (!v->ff_paused && !v->ff_off)
+    if (!v->ff_paused && !v->ff_off && g_rumble_live)
         for (i = 0; i < NEFFECTS; i++) {
             VEff *e = v->eff[i];
             double a;
@@ -1269,6 +1270,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
             char ini[MAX_PATH];
             _snprintf(ini, sizeof ini, "%snfs2glide.ini", g_dir);
             g_rumble = GetPrivateProfileIntA("input", "Rumble", 1, ini) != 0;
+            g_rumble_live = g_rumble;
         }
         if (NFS2_DEBUG) {
             char path[MAX_PATH], pc[64];
@@ -1291,4 +1293,25 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         (void)reserved;
     }
     return TRUE;
+}
+
+/* nfs2input_rumble (Release 9): the options menu's rumble setting. op as nfs2glide_setting (src/menu_settings.h):
+ * 0 the value in force, 1 set (rumble stops or starts at once; turned on when the game started with Rumble=0,
+ * the gamepad reports force feedback only from the next start), 2 save to nfs2glide.ini, 3 the default. */
+__declspec(dllexport) int __cdecl nfs2input_rumble(int op, int value)
+{
+    char ini[MAX_PATH];
+    switch (op) {
+    case 0: return g_rumble_live;
+    case 1:
+        g_rumble_live = value != 0;
+        ilog("options menu: rumble %s%s", g_rumble_live ? "on" : "off",
+             g_rumble_live && !g_rumble ? " (the gamepad reports force feedback from the next start)" : "");
+        return g_rumble_live;
+    case 2:
+        _snprintf(ini, sizeof ini, "%snfs2glide.ini", g_dir);
+        return WritePrivateProfileStringA("input", "Rumble", g_rumble_live ? "1" : "0", ini) != 0;
+    case 3: return 1;
+    }
+    return 0;
 }

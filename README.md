@@ -1,4 +1,4 @@
-# ultnfs2se: cockpit view, night driving, widescreen, picture settings, world detail and Windows 11 support for Need for Speed II SE (3dfx)
+# ultnfs2se: cockpit view, night driving, widescreen, picture settings, world detail, an options menu and Windows 11 support for Need for Speed II SE (3dfx)
 
 Need for Speed II Special Edition (1997) shipped with two versions of the game: a software-rendered
 one (`NFS2SEN.EXE`) with a full cockpit view, and a 3dfx Glide one (`NFS2SEA.EXE`) without it. This
@@ -9,8 +9,10 @@ It also brings the software version's hidden night driving (hold N while a race 
 (separate triggers, plug in at any time, rumble), widescreen races on any wide screen, and picture
 settings: vsync off or variable refresh, the game's own 480 lines or a CRT monitor filter, sharper
 textures and a wider or narrower view. The track is drawn twice as far by default, with settings for
-the track's, the other cars' and the mirror's detail and for the fog. **v8 is not tested on Windows 95
-and 98:** use v4.1 there if anything goes wrong (see Requirements).
+the track's, the other cars' and the mirror's detail and for the fog. On Windows 11 all of these
+settings are in the game's own options menu, night is a choice on the track page, and both cockpit
+views are in the camera cycle. **v9 is not tested on Windows 95 and 98:** use v4.1 there if anything
+goes wrong (see Requirements).
 
 The game is long out of sale and depends on car manufacturer licences, so a re-release is unlikely. This
 project is about preservation: keeping the best version of the game playable on the hardware it was made for.
@@ -51,10 +53,10 @@ One package works on both platforms: our `glide2x.dll` checks which Windows it i
 
 ### Windows 95 and 98
 
-**v8 is not tested on Windows 95 and 98.** Its new features (widescreen in v6, the picture settings
-in v7, world detail in v8) are for Windows 11 only, and on Windows 95 and 98 the game should run as
-with v4.1, but no Windows 98 test was run for v6, v7 or v8. If you have any problem with v8 on
-Windows 95 or 98, go back to
+**v9 is not tested on Windows 95 and 98.** Its new features (widescreen in v6, the picture settings
+in v7, world detail in v8, the options menu in v9) are for Windows 11 only, and on Windows 95 and 98
+the game should run as with v4.1, but no Windows 98 test was run for v6 to v9. If you have any
+problem with v9 on Windows 95 or 98, go back to
 [v4.1](https://github.com/jayyanz/ultnfs2sepub/releases/tag/v4.1), the last release tested there:
 copy its `glide2x.dll` over ours.
 
@@ -93,7 +95,7 @@ else is needed (no registry entries, no disc in the drive afterwards).
 
        attrib -r "C:\Games\Need for Speed II SE\*" /s /d
 
-4. Download `ultnfs2se-v8.zip` from the release and copy everything in it into the game folder:
+4. Download `ultnfs2se-v9.zip` from the release and copy everything in it into the game folder:
    `glide2x.dll`, `nfs2glide.dll`, `nfs2snd.dll`, `nfs2input.dll`, `SDL3.dll`, `SDL3-LICENSE.txt`,
    `gamecontrollerdb.txt`, `gamecontrollerdb-LICENSE.txt`, `CRT-HYLLIAN-LICENSE.txt`, `nfs2glide.ini`,
    and this `README.md` and `LICENSE`. Leave EA's `EACSND.DLL` where it is.
@@ -142,25 +144,29 @@ movies stay 4:3 with black side bars. The settings are in `nfs2glide.ini`:
   1.0). On a wide screen the top bar runs
   across the whole width (its timer, position and lap boxes widen; the text keeps its shape) and the
   record box and map sit in the bottom corners.
-- **`CockpitView`**: `cropped` (the default) draws the dash across the whole width, at its own
-  shape; being wider than the screen it is also taller, so it is cropped at the top and bottom (the
-  horizon stays at its original height).
-  `4:3` draws the cockpit view 4:3 with black side bars, as the original; the other camera views
-  stay wide.
+- **Two cockpit views:** on a wide screen the camera key (C) steps through both, after the far chase
+  view: the cockpit **4:3**, drawn with black side bars as the original, then the cockpit
+  **cropped**, the dash across the whole width at its own shape (being wider than the screen it is
+  also taller, so it is cropped at the top and bottom; the horizon stays at its original height).
+  The other camera views stay wide. At 4:3 there is one cockpit view, as before. The game starts
+  each race in the view you last used, the cockpit included (the original went back to the
+  bumper view after a cockpit race), and the cockpit view you last used is kept in
+  `nfs2glide.ini` as `CockpitView` (`4:3` or `cropped`).
 - **`MirrorBelowHud`**: on a wide screen the cockpit's rear-view mirror can sit above or under the
   top bar.
   `1` (the default) moves it down clear of the bar for the cars and screen shapes where that is
-  needed (chosen car by car); `0` leaves every mirror where the cockpit art has it. The Ford
-  Mustang's mirror is part of its pillar art and stays put; at 21:9 and wider, where it is hidden,
-  the game's usual 3dfx mirror box is shown instead.
+  needed (chosen car by car) in the cropped cockpit view; the 4:3 cockpit view always has it
+  where the art does. `0` leaves every mirror where the cockpit art has it. The Ford Mustang's
+  mirror is part of its pillar art and stays put; at 21:9 and wider, where it is hidden in the
+  cropped view, the game's usual 3dfx mirror box is shown there instead.
 
 The cockpit's rear-view mirror is drawn at your screen's own resolution, in widescreen and in 4:3.
 On Windows 95 and 98, with a real 3dfx card, the picture stays 4:3.
 
 ## Picture settings (Windows 11)
 
-All in `nfs2glide.ini`; each one's default keeps the picture as it was before v7. Change a setting
-with the game closed.
+In the options menu (see Options menu) and in `nfs2glide.ini`; each one's default keeps the picture
+as it was before v7.
 
 - **`VSync`**: `1` (the default) waits for the screen's refresh, with no tearing. `0` turns vsync off
   (the picture may tear). `2` is for G-Sync and FreeSync screens: the screen shows each frame as it
@@ -197,8 +203,8 @@ are gone).
 
 ## World detail (Windows 11)
 
-All in `nfs2glide.ini`, with the game closed. Of the settings, only `DrawDistance` changes the game's
-picture by default.
+In the options menu (see Options menu) and in `nfs2glide.ini`. Of the settings, only `DrawDistance`
+changes the game's picture by default.
 
 - **`DrawDistance`**: how far the track is drawn, as a multiple of the game's own distance (500 units
   by day): `1.0` to `2.0`, `2.0` the default (about 1,000 units); `1.0` is the original. The extra
@@ -219,6 +225,44 @@ picture by default.
 
 On a wide screen, road lines, track and the other cars at the far left and right are drawn as for the
 picture shown (the game only drew what a 4:3 view needed). Always on; nothing changes at 4:3.
+
+## Options menu (Windows 11)
+
+Every setting above (the cockpit view is chosen with the camera key), and rumble, is in the game's
+own front end, drawn and worked like the game's pages (keyboard, mouse or controller; DONE, CANCEL
+and Esc as usual):
+
+- **Options, graphics:** the game's own items, then **display...**, **picture...** and **world
+  detail...**
+  - **Display:** screen (full screen or window), window size, widescreen, render height, vsync, then
+    **apply**; below it frame limit, HUD size and mirror below HUD.
+  - **Picture:** CRT filter, whole pixels (`IntegerScale`), anisotropic filter, field of view.
+  - **World detail:** draw distance, track detail, AI car detail, mirror detail, mirror distance,
+    fog.
+- **Options, controls:** the game's own items, then **rumble**.
+- **Location (the track page):** **night**, under laps (see Night driving).
+
+Most settings change at once, so you can see them behind the menu or in the next race; DONE saves
+them, CANCEL and Esc put them back. The screen, window size, widescreen, render height and vsync
+change only when you choose **apply** (or DONE): the new picture is shown with **KEEP THESE
+SETTINGS?** and a 15 second countdown. Choose **keep** to save them; **revert**, Esc or the countdown
+running out puts the old ones back. If the PC cannot use a setting, the old ones come back at once
+with a message.
+
+The menu reads and writes `nfs2glide.ini`, so you can still edit it by hand (with the game closed):
+your comments and other lines are kept, and only the settings you changed are written. A value
+typed by hand between the menu's steps is shown as the nearest step and only written back if you
+change it. The `Crt*` tuning keys and the debug keys stay ini only. The game's own `config.dat` is
+not touched.
+
+**Safe mode:** if a setting leaves you with a picture you cannot use, hold **Shift** while the game
+starts. That run uses full screen at your screen's size, widescreen on and vsync on;
+`nfs2glide.ini` is not changed, so you can fix the setting in the menu and save it. Only those
+display settings are reset; picture and world detail settings (the CRT filter, for example) stay as
+saved.
+
+Without `nfs2glide.dll` (Windows 95 and 98, with a real 3dfx card) the game's own pages are shown,
+as before. The menu's words are English, whatever the game's language.
 
 ## Controllers
 
@@ -278,9 +322,10 @@ first gamepad now receives those effects and plays them as rumble, with nothing 
   keyboard).
 - **Strength:** the game's own force feedback strength screen (Options, then Controls) sets the
   rumble strength; 0 turns it off.
-- **Off switch:** to turn rumble off completely, set `Rumble=0` under `[input]` in `nfs2glide.ini`
-  (if you kept an older `nfs2glide.ini` without that section, add the two lines at the end).
-  Gamepad 1 then reports no force feedback and behaves as in v4.
+- **Off switch:** to turn rumble off completely, set **rumble** to off in Options, Controls (or
+  `Rumble=0` under `[input]` in `nfs2glide.ini`; if you kept an older `nfs2glide.ini` without that
+  section, add the two lines at the end). Gamepad 1 then reports no force feedback and behaves as
+  in v4.
 
       [input]
       Rumble=0
@@ -339,13 +384,13 @@ change to all subfolders and files.
 ## Install on Windows 95 and 98
 
 1. Install the game from the disc as normal, choosing the 3dfx version.
-2. Download `ultnfs2se-v8.zip` from the release and copy `glide2x.dll` into the game folder (the
+2. Download `ultnfs2se-v9.zip` from the release and copy `glide2x.dll` into the game folder (the
    folder with `NFS2SEA.EXE`, by default `C:\Program Files\Electronic Arts\Need For Speed II SE`).
    The other files can go in too: they are only used on Windows 11, so the same folder then also
    works there.
 3. Start the 3dfx version of the game (`NFS2SEA.EXE`). In a race, press **C** to change the camera view: the cockpit view is now one of the views.
 
-v8 is not tested on Windows 95 and 98 (see Requirements): if you have any problem, use v4.1's
+v9 is not tested on Windows 95 and 98 (see Requirements): if you have any problem, use v4.1's
 `glide2x.dll` instead.
 
 On Windows 95 and 98 our `glide2x.dll` passes every Glide call through to your card's own Glide
@@ -374,12 +419,21 @@ version has it too, on Windows 95 and 98 and on Windows 11.
 1. Choose the race as normal and start it.
 2. Hold **N** from the moment the loading screen appears until the race starts.
 
+On Windows 11 night is also a choice on the location (track) page, under laps: with **night** on,
+every race is at night until you turn it off (kept in `nfs2glide.ini` as `Night`). Holding N still
+works with it off.
+
 The race is at night: a black sky, and the road and scenery fading to near black with distance, with
 the software version's own night curve and colour. Every track, every car and every camera view,
 split screen and the cockpit view included. A replay of a night race plays at night too, in the
-same game session (after the game is restarted, hold N while the replay loads); hold N while a day
-race's replay loads to see it at night. Restarting a night race keeps it at night. The next race is
-by day unless N is held again.
+same game session (on Windows 95 and 98, after the game is restarted, hold N while the replay
+loads); hold N while a day race's replay loads to see it at night. Restarting a night race keeps it
+at night. The next race is by day unless N is held again (or night is on, Windows 11).
+
+On Windows 11 a saved replay remembers whether it was at night: saving `replay001.rpy` also writes
+`replay001.ini` beside it (a short text file with `Night=0` or `1`), read when that replay is viewed,
+after a restart too, and deleted with it. The game's replay file itself is not changed, so replays
+still work in the original game. Replays saved before v9 have no such file and play by day.
 
 For the night race the view distance is set to its shortest and the horizon is off, as in the
 software version (on Windows 11 `DrawDistance` still applies: 0.4 times it at night); your own view
@@ -410,11 +464,11 @@ The game is back to original. If you backed up a `glide2x.dll` before installing
 
 Each release has two builds, each a zip of the same files:
 
-- **Normal** (`ultnfs2se-v8.zip`): for playing. Writes no logs. The only files it
+- **Normal** (`ultnfs2se-v9.zip`): for playing. Writes no logs. The only files it
   can write are `ultnfs2se_exe.txt` (see Unsupported exe, below), screenshots when you press Page Down (on
   Windows 11), and, on Windows 9x if Windows will not load the Glide driver from the System folder
   directly, `nfs2g3dx.dll`, a copy of that driver it then loads from the game folder instead.
-- **Debug** (`ultnfs2se-v8-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
+- **Debug** (`ultnfs2se-v9-debug.zip`): for testing and bug reports. Writes its logs in a `logs`
   folder in the game folder: `ultnfs2se.log` and `dashlog.txt`, `ultnfs2se_crash.txt` if the game
   crashes or ends itself unexpectedly, and on Windows 11 `nfs2glide.log`, `nfs2snd.log` and
   `nfs2input.log`. Skips the intro movie. Delete the `logs` folder any time. The logs record your PC's set-up, including the
@@ -443,8 +497,9 @@ game runs as normal. The message is not shown again for that exe (it is recorded
 - **Night at `DrawDistance=2.0`:** across open water (Outback's bay) the road on the far side can show
   as flat grey strips against the black sky: the track was never modelled to be seen from that far.
   A few of the game's own track joins leave a thin gap that shows black at night (Outback's sea wall).
-- **Widescreen:** the cockpit mirror's place is set when a race loads; after changing the window's
-  shape in a race (Alt+Enter), it is right again from the next race. Tested on a 16:9 screen, with
+- **Widescreen:** the cockpit mirror's places are set when a race loads; after changing the window's
+  shape in a race (Alt+Enter), they are right again from the next race (a change to 4:3 takes the
+  art's place at once). Tested on a 16:9 screen, with
   the other shapes shown letterboxed or pillarboxed by a test key; not on a real 16:10, 21:9 or 32:9
   monitor.
 - **CRT filter:** tested at 3840x2160 and in a 1280x960 window, and on a 1920x1080 screen in our test
@@ -452,8 +507,9 @@ game runs as normal. The message is not shown again for that exe (it is recorded
 - **Slow race loading from a network drive:** the game copies the track's music to `temp.mus` and
   reads its files in small pieces each time a race loads; on a network drive that can take a minute.
   Install the game on a local drive.
-- **Windows 11, not yet:** a settings menu; rumble for each player's own car in split screen, for
-  skidding tyres and in the triggers; multiplayer other than split screen (see Multiplayer).
+- **Windows 11, not yet:** rumble for each player's own car in split screen, for skidding tyres and
+  in the triggers; multiplayer other than split screen (see Multiplayer); the two cockpit views in
+  the replay cameras (replays keep the game's own cameras).
 - **Ferrari 355 speedometer in mph:** the dash keeps its km/h dial art with imperial units, as in the
   software version (the HUD speed reads mph correctly). The game never loads the disc's mph dash file.
 - **Ford Indigo:** its dash has no mirror of its own, so the cockpit view keeps the game's usual 3dfx

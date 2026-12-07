@@ -108,12 +108,11 @@ static void keep_our_size(HWND h, WINDOWPOS *p)
  * the game's window thread; keep_our_size then holds the new size, and the renderer resizes its
  * buffers to the client area at the next present (track_client_size). The 3D keeps the size it
  * was opened with and is scaled to the window. */
-static void toggle_window(HWND h)
+static void apply_window(HWND h)
 {
     MONITORINFO mi;
     mi.cbSize = sizeof mi;
     if (!GetMonitorInfoA(MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY), &mi)) return;
-    G.cfg_windowed = !G.cfg_windowed;
     if (G.cfg_windowed) {
         RECT r;
         SetRect(&r, 0, 0, G.cfg_width > 0 ? G.cfg_width : 1280, G.cfg_height > 0 ? G.cfg_height : 960);
@@ -127,6 +126,12 @@ static void toggle_window(HWND h)
         SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
                      mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     }
+}
+
+static void toggle_window(HWND h)
+{
+    G.cfg_windowed = !G.cfg_windowed;
+    apply_window(h);
     glog("Alt+Enter: %s", G.cfg_windowed ? "window" : "borderless full screen");
 }
 
@@ -134,6 +139,7 @@ static void toggle_window(HWND h)
  * race the game's keyboard does not pass the key to the window (seen on Windows 11, 28 Nov 2026). Both
  * run the switch on this thread; a second request within 300 ms of the last switch is the same press. */
 #define WM_NFS2_TOGGLE (WM_APP + 0x2e)
+#define WM_NFS2_WINDOW (WM_APP + 0x2f)   /* the options menu set Windowed or the window size (Release 9) */
 static DWORD g_last_toggle;
 static void request_toggle(HWND h, const char *how)
 {
@@ -154,6 +160,7 @@ static LRESULT CALLBACK game_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;                                       /* the game does not see it */
     }
     if (msg == WM_NFS2_TOGGLE) { request_toggle(h, "key poll"); return 0; }
+    if (msg == WM_NFS2_WINDOW) { apply_window(h); glog("options menu: %s", G.cfg_windowed ? "window" : "borderless full screen"); return 0; }
     if (msg == WM_SYSCHAR && wp == '\r') return 0;      /* no beep */
 #if NFS2_DEBUG
     if (msg == WM_ACTIVATEAPP)                          /* Alt+Tab, for testing */
@@ -191,6 +198,13 @@ void win_poll_keys(void)
            && GetForegroundWindow() == g_hwnd;
     if (down && !was) PostMessageA(g_hwnd, WM_NFS2_TOGGLE, 0, 0);
     was = down;
+}
+
+/* the options menu changed Windowed or the window size (Release 9): the switch runs on the window thread,
+ * as Alt+Enter's does */
+void win_apply_window(void)
+{
+    if (g_hwnd) PostMessageA(g_hwnd, WM_NFS2_WINDOW, 0, 0);
 }
 
 void win_attach(HWND hwnd)

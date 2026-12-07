@@ -1,5 +1,35 @@
 # Changelog
 
+## v9 (Release 9): released 7 Dec 2026
+
+An options menu on Windows 11. Not tested on Windows 95 and 98 (use v4.1 there if anything goes
+wrong). Full notes: [`docs/release-notes-v9.md`](docs/release-notes-v9.md).
+
+**Added**
+- Windows 11: an options menu in the game's own front end. Options, graphics: display, picture and
+  world detail pages with every `nfs2glide.ini` setting; Options, controls: rumble. Most settings
+  change at once (DONE saves, CANCEL and Esc put back); screen, window size, widescreen, render
+  height and vsync through apply and a 15 second "keep these settings?" countdown, with fall back
+  when a setting cannot be used. The menu reads and writes `nfs2glide.ini` (comments kept).
+- Windows 11: safe mode, Shift held while the game starts (full screen, widescreen, vsync on for that
+  run; only the display settings; `nfs2glide.ini` unchanged).
+- Windows 11: night on the location page (`Night` in `nfs2glide.ini`); a saved replay's night state
+  in a side file next to it (`replayNNN.ini`), read when it is viewed and deleted with it.
+- Windows 11, wide screens: both cockpit views in the camera cycle (4:3, then cropped), each with its
+  own mirror place.
+
+**Changed**
+- `CockpitView` is no longer chosen in `nfs2glide.ini`: the camera key switches the cockpit view, and
+  the last one used is written there.
+- README and release notes: v9 is not tested on Windows 95 and 98; Windows 98 users are pointed to
+  v4.1.
+
+**Fixed**
+- Windows 11: races never started in the cockpit view; the game keeps the last camera view, the
+  cockpit now included.
+- Windows 11: the Ford Mustang's 3dfx mirror box at 21:9 and wider, cropped cockpit view, was partly
+  covered by the cockpit roof (since v6).
+
 ## v8 (Release 8): released 5 Dec 2026
 
 World detail on Windows 11. Not tested on Windows 95 and 98 (use v4.1 there if anything goes wrong).

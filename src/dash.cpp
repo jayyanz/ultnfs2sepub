@@ -606,9 +606,18 @@ static void hd_tiles(void)
 // view mirror_pos moves it onto the dash's mirror glass and saves the pixels it covers; at HUD
 // time mirror_restore keeps the mirror on the glass pixels only and puts the forward view back
 // elsewhere, then the mirror frame tile (glass punched out) is drawn over it.
+static int mpl_dy;              // two placements: the cropped view's mirror this many rows below the art's
+static int mpl_crop_off;        // no cockpit mirror in the cropped view (the 3dfx mirror box there)
+static int mpl_view43;          // the 4:3 placement in use (4:3 cockpit view, or a 4:3 picture)
+static void place_sync(void);
 static int mirror_active(void)
 {
-    return mir_ok && state == 2 && GAME_U32(G_SPLIT) != 1 && GAME_U8(G_CAMMODE0) == 0;
+    if (!(mir_ok && state == 2 && GAME_U32(G_SPLIT) != 1 && GAME_U8(G_CAMMODE0) == 0)) return 0;
+    if (mpl_dy || mpl_crop_off) {
+        place_sync();
+        if (mpl_crop_off && !mpl_view43) return 0;
+    }
+    return 1;
 }
 
 // glass columns left of the view (glass wider than MIR_W: DSH01), filled from the view's edge
@@ -669,16 +678,26 @@ static void shape_lower(u8 *s, int dy)
     *y = (unsigned short)((*y & ~0x3ff) | ((*y & 0x3ff) + dy));
 }
 
+// Release 9: on a wide screen the camera cycle has both cockpit views, so a lowered mirror ('l') needs two
+// placements in one race: [0] lowered, for the cropped view; [1] where the art has it, for the 4:3 view (and
+// whenever the picture is 4:3). Both are built at race load (mirror_prep2) and the one in use follows the
+// view (place_sync). 'b' cars keep the art's mirror for the 4:3 view and the 3dfx box in the cropped view.
+typedef int (__cdecl *ck43_fn)(int);
+typedef int (__cdecl *box_keep_fn)(int);
+static box_keep_fn g_boxkeep;          // nfs2glide.dll: the game's 3dfx mirror box kept in front of the dash
+static ck43_fn g_f43;
+static wide_k_fn2 g_fk;
+
 static void mirror_drop(void)
 {
+    mpl_dy = 0; mpl_crop_off = 0;
     if (!mirshp || mirshp[0] != 0x7b || cartype >= 12) return;
     HMODULE h = GetModuleHandleA("nfs2glide.dll");
     clear_y_fn f = h ? (clear_y_fn)GetProcAddress(h, "nfs2glide_cockpit_clear_y") : 0;
     wide_k_fn2 fk = h ? (wide_k_fn2)GetProcAddress(h, "nfs2glide_wide_k") : 0;
-    typedef int (__cdecl *ck43_fn)(int);
-    ck43_fn f43 = h ? (ck43_fn)GetProcAddress(h, "nfs2glide_cockpit_43") : 0;
+    g_f43 = h ? (ck43_fn)GetProcAddress(h, "nfs2glide_cockpit_43") : 0;
+    g_fk = fk;
     if (!f || !fk) return;
-    if (f43 && f43(-1)) { LOG("  mirror: 4:3 cockpit view (CockpitView=4:3), where the art has it"); return; }
     int cy = f(), k = fk();
     if (cy <= 0 || k <= 0 || k >= 65536) return;
     // screen shape from k = (4/3) / aspect: aspect x 1000 = 4/3 x 65536 x 1000 / k
@@ -686,8 +705,10 @@ static void mirror_drop(void)
     int band = asp < 1690 ? 0 : asp < 2060 ? 1 : 2;
     char how = mir_place[cartype][band];
     if (how == 'b') {
-        mirshp = 0; mir1shp = 0;
-        LOG("  mirror: aspect %d/1000, the 3dfx mirror box instead of the cockpit mirror", asp);
+        mpl_crop_off = g_f43 != 0;
+        if (!mpl_crop_off) { mirshp = 0; mir1shp = 0; }
+        LOG("  mirror: aspect %d/1000, the 3dfx mirror box in the cropped cockpit view%s", asp,
+            mpl_crop_off ? ", the cockpit mirror where the art has it in the 4:3 view" : "");
         return;
     }
     if (how != 'l') { LOG("  mirror: aspect %d/1000, where the art has it", asp); return; }
@@ -704,6 +725,12 @@ static void mirror_drop(void)
     }
     int dy = clear - anchor;
     if (dy <= 0) { LOG("  mirror: aspect %d/1000, already clear of the top bar", asp); return; }
+    if (g_f43) {
+        mpl_dy = dy;
+        LOG("  mirror: aspect %d/1000, cropped view lowered %d rows below the top bar (art top %d -> %d), 4:3 view where the art has it",
+            asp, dy, top, top + dy);
+        return;
+    }
     shape_lower(mirshp, dy);
     if (mir1shp && mir1shp[0] == 0x7b) shape_lower(mir1shp, dy);
     LOG("  mirror: aspect %d/1000, lowered %d rows below the top bar (art top %d -> %d)", asp, dy, top, top + dy);
@@ -835,10 +862,13 @@ static int shp_px(const u8 *s, int x0, int y0, int sx, int sy)      // shape pix
     return s[16 + y * w + x];
 }
 
+static u8  *con_now;                // two placements: the cover over the other placement's glass, in use
+static int  con_x, con_y;
 static int covered(int sx, int sy)                                  // drawn over by the dash or a mirror frame
 {
     if (sx < 0 || sy < 0 || sx >= 640 || sy >= 480) return 0;
     if (dashshp[16 + sy * 640 + sx] != 0xff) return 1;
+    if (con_now && shp_px(con_now, con_x, con_y, sx, sy) != 0xff) return 1;
     if (shp_px(mirshp, mf_x, mf_y, sx, sy) != 0xff) return 1;
     return mir1_ok && shp_px(mir1shp, m1_x, m1_y, sx, sy) != 0xff;
 }
@@ -921,6 +951,282 @@ static void mir1_tiles(void)
     nmir1 = 0;
 }
 
+// ---- two placements (Release 9): both cockpit views in one race ----
+struct MirPlace {
+    int ok, mir_x, mir_y, mf_x, mf_y, mpad, npad, m1_x, m1_y, nlglass, mir1_ok;
+    int mirf_first, nmirf, mir1_first, nmir1, con_first, ncon, con_px, g_x0, g_w, g_grown;
+    u8  pmask[MAXPAD * MIR_H], mmask[MIR_W * MIR_H], lmask[MIR_W * MIR_H], gmask[640 * MIR_H];
+};
+static MirPlace mpl[2];                 // [0] cropped view (lowered), [1] 4:3 view (the art's)
+static int mpl_cur = -1;                // placement now in the globals
+static int ncon, con_first;             // cover tiles over the other placement's glass, in use
+static u8  con_shp[2][16 + 256 * 256];  // dash pixels under the other placement's glass, not under this one's
+static int mpl_ax, mpl_ay;              // the frame's art position (cover shapes' top-left)
+
+static void place_store(int p)
+{
+    MirPlace *m = &mpl[p];
+    m->mir_x = mir_x; m->mir_y = mir_y; m->mf_x = mf_x; m->mf_y = mf_y; m->mpad = mpad; m->npad = npad;
+    m->m1_x = m1_x; m->m1_y = m1_y; m->nlglass = nlglass; m->mir1_ok = mir1_ok;
+    m->mirf_first = mirf_first; m->nmirf = nmirf; m->mir1_first = mir1_first; m->nmir1 = nmir1;
+    m->con_first = con_first; m->ncon = ncon;
+    ult_memcpy(m->pmask, pmask, sizeof pmask);
+    ult_memcpy(m->mmask, mmask, sizeof mmask);
+    ult_memcpy(m->lmask, lmask, sizeof lmask);
+}
+
+static void place_load(int p)
+{
+    const MirPlace *m = &mpl[p];
+    mir_x = m->mir_x; mir_y = m->mir_y; mf_x = m->mf_x; mf_y = m->mf_y; mpad = m->mpad; npad = m->npad;
+    m1_x = m->m1_x; m1_y = m->m1_y; nlglass = m->nlglass; mir1_ok = m->mir1_ok;
+    mirf_first = m->mirf_first; nmirf = m->nmirf; mir1_first = m->mir1_first; nmir1 = m->nmir1;
+    con_first = m->con_first; ncon = m->ncon;
+    ult_memcpy(pmask, m->pmask, sizeof pmask);
+    ult_memcpy(mmask, m->mmask, sizeof mmask);
+    ult_memcpy(lmask, m->lmask, sizeof lmask);
+    con_now = con_shp[p]; con_x = mpl_ax; con_y = mpl_ay;
+}
+
+// which placement the picture wants now: the art's in the 4:3 cockpit view and on a 4:3 picture
+static int place_want(void)
+{
+    if (!g_fk) return 0;
+    int k = g_fk();
+    if (k <= 0 || k >= 0x10000) return 1;
+    return g_f43 && g_f43(-1) ? 1 : 0;
+}
+
+static void place_use(int p)
+{
+    place_load(p);
+    mpl_cur = p;
+    mir_gpu_now = 0;
+    if (mir_gpu || g_mfound > 0) {
+        const MirPlace *m = &mpl[p];
+        mir_gpu = g_mfound > 0 && g_mmask(m->g_x0, mir_y, m->g_w, MIR_H, m->gmask, mir_x);
+    }
+    LOG("mirror: %s cockpit view, view at (%d,%d)%s", p ? "4:3" : "cropped", mir_x, mir_y,
+        mir_gpu ? ", native resolution" : "");
+}
+
+static void place_sync(void)
+{
+    int v = place_want();
+    if (mpl_crop_off) { mpl_view43 = v; return; }
+    if (!mpl[1].ok) v = 0;
+    if (v != mpl_cur) place_use(v);
+}
+
+// mirror_prep and mir1_prep for both placements: masks per placement, the union of both glass areas
+// punched out of the dash, and three cover shapes (both glass areas; the other placement's glass only, x2)
+static void mirror_prep2(void)
+{
+    mir_ok = 0; mir1_ok = 0;
+    mpl[0].ok = mpl[1].ok = 0;
+    u8 *s = mirshp;
+    int dy = mpl_dy;
+    if (!s || s[0] != 0x7b) { LOG("  mirror: none (3dfx mirror box kept)"); return; }
+    int w = (int)sh_w(s), h = (int)sh_h(s);
+    u8 *s1 = mir1shp && mir1shp[0] == 0x7b && sh_w(mir1shp) <= 256 && sh_h(mir1shp) <= 256 ? mir1shp : 0;
+    if (w < 2 || h < 2 || w > 256 || h + dy > 256) {
+        // too tall for one cover tile: the lowered mirror in both views, as before Release 9
+        LOG("  mirror: frame %dx%d with %d rows between the placements, lowered in both views", w, h, dy);
+        shape_lower(s, dy);
+        if (s1) shape_lower(s1, dy);
+        mpl_dy = 0;
+        mirror_prep();
+        mir1_prep();
+        return;
+    }
+    mf_w = w; mf_h = h;
+    ult_memset(hist, 0, sizeof hist);
+    for (int i = 0; i < w * h; i++) hist[s[16 + i]]++;
+    int best = 0;
+    for (int i = 0; i < 255; i++) if (hist[i] > hist[best]) best = i;      // 255 = transparent
+    if (!hist[best]) { LOG("  mirror: none (3dfx mirror box kept)"); return; }
+    glass = best;
+    gx0 = 99999; gy0 = 99999; gx1 = -1; gy1 = -1;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if (s[16 + y * w + x] == (u32)glass) {
+                if (x < gx0) gx0 = x;
+                if (x > gx1) gx1 = x;
+                if (y < gy0) gy0 = y;
+                if (y > gy1) gy1 = y;
+            }
+    wheel_pos(s);
+    mpl_ax = mt_sx; mpl_ay = mt_sy;
+    int lw = 0, lh = 0, lx = 0, ly = 0;
+    if (s1) { wheel_pos(s1); lx = mt_sx; ly = mt_sy; lw = (int)sh_w(s1); lh = (int)sh_h(s1); }
+    for (int p = 0; p < 2; p++) {
+        int oy = p ? 0 : dy;
+        mf_x = mpl_ax; mf_y = mpl_ay + oy;
+        int vx = gx1 + mf_x + 1 - MIR_W;
+        if (vx < 0) vx = 0;
+        if (vx > 640 - MIR_W) vx = 640 - MIR_W;
+        mir_x = vx;
+        int vy = ((gy0 + gy1 + 1) >> 1) + mf_y - MIR_H / 2;
+        if (vy < 0) vy = 0;
+        if (vy > 480 - MIR_H) vy = 480 - MIR_H;
+        mir_y = vy;
+        mirror_pad_prep(s, w, h);
+        for (int r = 0; r < MIR_H; r++)
+            for (int c = 0; c < MIR_W; c++) {
+                int i = r * MIR_W + c;
+                mmask[i] = 0;
+                int x = mir_x + c - mf_x, y = mir_y + r - mf_y;
+                if (x < 0 || x >= w || y < 0 || y >= h) continue;
+                if (s[16 + y * w + x] == (u32)glass) mmask[i] = 1;
+            }
+        mir1_ok = 0; nlglass = 0;
+        if (s1) {
+            m1_x = lx; m1_y = ly + oy; m1_w = lw; m1_h = lh;
+            for (int r = 0; r < MIR_H; r++)
+                for (int c = 0; c < MIR_W; c++) {
+                    int i = r * MIR_W + c;
+                    lmask[i] = 0;
+                    int x = c - m1_x, y = mir_y + r - m1_y;
+                    if (x < 0 || x >= lw || y < 0 || y >= lh) continue;
+                    if (s1[16 + y * lw + x] != (u32)glass) continue;
+                    lmask[i] = 1;
+                    nlglass++;
+                }
+            mir1_ok = 1;
+        }
+        place_store(p);
+        mpl[p].ok = 1;
+        LOG("  mirror, %s view: glass top-left (%d,%d), view at (%d,%d)%s", p ? "4:3" : "cropped",
+            gx0 + mf_x, gy0 + mf_y, mir_x, mir_y, s1 ? ", left mirror mir1" : "");
+    }
+    // cover shapes over the region both frames span, at the art's position
+    int H = h + dy;
+    u8 *cv[3] = { covershp, con_shp[0], con_shp[1] };
+    for (int k = 0; k < 3; k++) {
+        *(u32 *)(cv[k] + 0) = 0x7b;
+        *(unsigned short *)(cv[k] + 4) = (unsigned short)w;
+        *(unsigned short *)(cv[k] + 6) = (unsigned short)H;
+        *(u32 *)(cv[k] + 8) = *(u32 *)(s + 8);
+        *(u32 *)(cv[k] + 12) = *(u32 *)(s + 12);
+    }
+    ncover_px = 0;
+    mpl[0].con_px = mpl[1].con_px = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < w; x++) {
+            int i = y * w + x;
+            covershp[16 + i] = con_shp[0][16 + i] = con_shp[1][16 + i] = 0xff;
+            int g1 = y < h && s[16 + y * w + x] == (u32)glass;               // the art's glass
+            int g0 = y >= dy && s[16 + (y - dy) * w + x] == (u32)glass;      // the lowered glass
+            if (!g0 && !g1) continue;
+            u32 sy = (u32)(mpl_ay + y), sx = (u32)(mpl_ax + x);
+            if (sy >= 480 || sx >= 640) continue;
+            u8 *d = dashshp + 16 + sy * 640 + sx;
+            if (*d == 0xff) continue;
+            covershp[16 + i] = *d;
+            if (!g0) { con_shp[0][16 + i] = *d; mpl[0].con_px++; }
+            if (!g1) { con_shp[1][16 + i] = *d; mpl[1].con_px++; }
+            *d = 0xff;                                                       // dash: both glass areas transparent
+            ncover_px++;
+        }
+    for (int i = 0; i < w * h; i++) if (s[16 + i] == (u32)glass) s[16 + i] = 0xff;   // frame: glass transparent
+    if (s1) for (int i = 0; i < lw * lh; i++) if (s1[16 + i] == (u8)glass) s1[16 + i] = 0xff;
+    mir_ok = 1;
+    LOG("  mirror: glass index %d, dash pixels under either glass %d (cover over the other glass: cropped %d, 4:3 %d)",
+        glass, ncover_px, mpl[0].con_px, mpl[1].con_px);
+}
+
+static int one_tile(u8 *s, int *first, int *n)
+{
+    *first = ntiles; *n = 0;
+    if (tex_free() < (u32)TILE_BYTES) return 0;
+    small_tile(s);
+    *n = ntiles - *first;
+    return *n == 1;
+}
+
+// frame, covers and the McLaren F1's left mirror for both placements; the cropped view's first
+static void mirror_tiles2(void)
+{
+    if (!mir_ok) return;
+    int dy = mpl_dy;
+    u8 *s1 = mir1_ok ? mir1shp : 0;
+    cover_first = ncover = 0;
+    for (int p = 0; p < 2; p++) {
+        if (!p) { shape_lower(mirshp, dy); if (s1) shape_lower(s1, dy); }
+        else { shape_lower(mirshp, -dy); if (s1) shape_lower(s1, -dy); }
+        place_load(p);
+        ncon = 0; con_first = 0; nmir1 = 0;
+        int ok = one_tile(mirshp, &mirf_first, &nmirf);
+        if (ok && !p && ncover_px) ok = one_tile(covershp, &cover_first, &ncover);
+        if (ok && mpl[p].con_px) ok = one_tile(con_shp[p], &con_first, &ncon);
+        if (ok && mir1_ok && !one_tile(s1, &mir1_first, &nmir1)) { mir1_ok = 0; nmir1 = 0; }
+        if (!ok) {
+            mpl[p].ok = 0;
+            if (!p) { mir_ok = 0; LOG("  mirror: none (3dfx mirror box kept)"); return; }
+            LOG("  mirror: no texture memory for the 4:3 view's placement, the cropped view's in both views");
+            break;
+        }
+        place_store(p);
+        LOG("  mirror, %s view: frame tiles=%d cover tiles=%d left mirror tiles=%d", p ? "4:3" : "cropped",
+            nmirf, p ? ncon : ncover + ncon, nmir1);
+    }
+}
+
+static void mirror_gpu_prep2(void)
+{
+    mir_gpu = 0;
+    mpl_cur = -1;
+    if (!mir_ok) return;
+    if (!g_mfound) {
+        HMODULE h = GetModuleHandleA("nfs2glide.dll");
+        if (h) {
+            g_mmask = (mir_mask_fn)GetProcAddress(h, "nfs2glide_mirror_mask");
+            g_msave = (mir_step_fn)GetProcAddress(h, "nfs2glide_mirror_save");
+            g_mrest = (mir_step_fn)GetProcAddress(h, "nfs2glide_mirror_restore");
+        }
+        g_mfound = g_mmask && g_msave && g_mrest ? 1 : -1;
+    }
+    for (int p = 0; p < 2 && g_mfound > 0; p++) {
+        if (!mpl[p].ok) continue;
+        place_load(p);
+        MirPlace *m = &mpl[p];
+        int x0 = mir1_ok ? 0 : mir_x - mpad, w = mir_x + MIR_W - x0;
+        u8 *g = m->gmask;
+        ult_memset(g, 0, sizeof m->gmask);
+        for (int r = 0; r < MIR_H; r++)
+            for (int x = x0; x < x0 + w; x++) {
+                int c = x - mir_x, v = 0;
+                if (c >= 0) v = mmask[r * MIR_W + c] ? 2 : 0;
+                else if (c >= -mpad) v = pmask[r * MAXPAD + c + mpad] ? 3 : 0;
+                else if (mir1_ok && x < MIR_W) v = lmask[r * MIR_W + x] ? 4 : 0;
+                g[r * w + x - x0] = (u8)v;
+            }
+        int grown = 0;
+        for (int r = 0; r < MIR_H; r++)
+            for (int x = x0; x < x0 + w; x++) {
+                if (g[r * w + x - x0] || !covered(x, mir_y + r)) continue;
+                int c = x - mir_x, reg = c >= 0 ? 2 : c >= -mpad ? 3 : (mir1_ok && x < MIR_W) ? 4 : 0;
+                if (!reg) continue;
+                int hit = 0;
+                for (int ddy = -1; ddy <= 1 && !hit; ddy++)
+                    for (int ddx = -1; ddx <= 1 && !hit; ddx++) {
+                        int rr = r + ddy, xx = x + ddx;
+                        if (rr < 0 || rr >= MIR_H || xx < x0 || xx >= x0 + w) continue;
+                        if (g[rr * w + xx - x0] == reg) hit = 1;
+                    }
+                if (hit) { g[r * w + x - x0] = (u8)(reg | 0x80); grown++; }
+            }
+        for (int i = 0; i < w * MIR_H; i++) g[i] &= 0x7f;
+        m->g_x0 = x0; m->g_w = w; m->g_grown = grown;
+        LOG("  mirror, %s view: native resolution mask %dx%d at (%d,%d), %d pixels grown under the frame",
+            p ? "4:3" : "cropped", w, MIR_H, x0, mir_y, grown);
+    }
+    int v = place_want();
+    if (!mpl[1].ok) v = 0;
+    mir_gpu = g_mfound > 0;             // place_use sends the mask
+    place_use(v);
+}
+
 // returns 0 when the mirror could not be put on its glass this frame (the dash then covers the glass)
 static int mirror_restore(void)
 {
@@ -953,6 +1259,7 @@ static void dash_build(void)
     mt_ts = 256;
     ncaps = ngear = dig_ok = white_ok = mir_ok = nmirf = ncover = nhd = nmir1 = mir1_ok = 0;
     mir_gpu = mir_gpu_now = 0;
+    ncon = con_first = 0; con_now = 0; mpl_cur = -1; mpl_view43 = 0;
     state = 3;
     ntiles = 0;
     wheel_tiles_ok = wheel_all = 0;
@@ -961,9 +1268,16 @@ static void dash_build(void)
     reason = 1;
     if (d[0] != 0x7b || sh_w(d) != 640 || sh_h(d) != 480) goto fail;
     if (cartype == RECOL_CAR) recolour(palshp);         // car 5: dash palette to the car's paint
+    {   // the 3dfx mirror box kept in front of the dash (nfs2glide.dll only)
+        HMODULE h = GetModuleHandleA("nfs2glide.dll");
+        g_boxkeep = h ? (box_keep_fn)GetProcAddress(h, "nfs2glide_box_keep") : 0;
+    }
     mirror_drop();                                       // widescreen: per car, below the top bar
-    mirror_prep();                                       // punches glass out of the dash before tiling
-    mir1_prep();
+    if (mpl_dy) mirror_prep2();                          // both cockpit views: two placements
+    else {
+        mirror_prep();                                   // punches glass out of the dash before tiling
+        mir1_prep();
+    }
     mt_sx = mt_sy = 0;
     ndash_need = count_tiles(dashshp);
     reason = 3;
@@ -983,9 +1297,14 @@ static void dash_build(void)
     caps_setup();
     gear_setup();
     digital_setup();
-    mirror_tiles();
-    mir1_tiles();
-    mirror_gpu_prep();
+    if (mpl_dy) {
+        mirror_tiles2();
+        mirror_gpu_prep2();
+    } else {
+        mirror_tiles();
+        mir1_tiles();
+        mirror_gpu_prep();
+    }
     hd_tiles();
     mt_ts = 256;
     // ---- wheel: every frame the same size; tiles never skipped ----
@@ -1227,6 +1546,7 @@ static void dash_setup(void)
 void ult_wide_race_end(void);   // wide.cpp: render pool peak of the race
 void ult_world_race_end(void);  // debug/worldmeasure.cpp: track blocks, slots and cars of the race
 #endif
+extern "C" { void (*g_ult_ck_race_end)(void); }   // ckview.cpp (Windows NT): the cockpit view kept
 extern "C" void ult_dash_unload(void)
 {
     ULT_WHERE("dash unload");
@@ -1240,6 +1560,8 @@ extern "C" void ult_dash_unload(void)
 #endif
     state = 0;                                  // nothing may use the files from here on
     mir_ok = 0;
+    mpl_dy = mpl_crop_off = 0; ncon = 0; con_now = 0; mpl_cur = -1;
+    if (g_ult_ck_race_end) g_ult_ck_race_end();
     if (archive) { game_free(archive); archive = 0; }
     if (hd_arch) { game_free(hd_arch); hd_arch = 0; }
     dashshp = palshp = 0;
@@ -1287,8 +1609,12 @@ static void dash_draw(void)
     thrash_clip(0, 0, 640, 480);
     thrash_setstate(ST_DEPTH, 0);
     if (mir_now && !mirror_restore()) mir_now = 0;   // the forward view back around the glass
+    // the 3dfx mirror box in the cropped view of a car whose cockpit mirror is hidden there (the Mustang at
+    // 21:9 and wider): its picture kept over the dash; other cars as before
+    int box_kept = !mir_now && mpl_crop_off && !mpl_view43 && g_boxkeep && g_boxkeep(0);
     draw_tiles(tiles, ndash);
     if (!mir_now && ncover) draw_tiles(&tiles[cover_first], ncover);   // dash under the glass
+    if (mir_now && ncon) draw_tiles(&tiles[con_first], ncon);           // dash under the other placement's glass
     if (nhd) draw_tiles(&tiles[hd_first], nhd);                         // Lotus GT1 body panels
     u8 *car = (u8 *)GAME_U32(G_CAMCAR0);
     if (needles_ok && car) draw_needles(car);
@@ -1308,6 +1634,7 @@ static void dash_draw(void)
         if (f != last_frame) last_frame = f;
         draw_tiles(&tiles[wheel_first + f * wheel_cnt], wheel_cnt);
     }
+    if (box_kept) g_boxkeep(1);                 // the mirror box's picture back over the dash
     thrash_setstate(ST_DEPTH, 2);
 }
 

@@ -18,6 +18,7 @@
  * asks for in grSstWinOpen, independent of the monitor's refresh rate.
  */
 #include "gl_internal.h"
+#include "../menu_settings.h"
 #include "gl_shaders.h"
 #include "crt_hyllian.h"
 #include <d3dcompiler.h>
@@ -571,6 +572,7 @@ int d3d_open(HWND hwnd)
     REL(dxdev);
     IDXGISwapChain_GetBuffer(sc, 0, &IID_ID3D11Texture2D, (void **)&bb_tex);
     ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)bb_tex, NULL, &bb_rtv);
+    if (G.safe_mode) glog("safe mode (Shift held at start): default display settings this run; nfs2glide.ini unchanged");
     glog("output %dx%d (%s), 3D rendered at %dx%d, image at %d,%d", G.out_w, G.out_h,
          G.cfg_windowed ? "window" : "borderless full screen", G.rt_w, G.rt_h, G.view_x, G.view_y);
     glog("picture: 32-bit colour (R8G8B8A8 render targets and swap chain, no 16-bit dither); anisotropic %s; %s%s",
@@ -773,6 +775,27 @@ static void set_target(int buf)
     ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
 }
 
+/* The 3dfx mirror box's picture (layer 2) this frame, in render pixels, so the cockpit dash (drawn after it
+ * and before the HUD) can be kept from covering it: glide2x.dll saves it before the dash and puts it back
+ * after (nfs2glide_box_keep). The box's frame is HUD and drawn later anyway. */
+static D3D11_RECT box_acc;
+static int box_have, box_saved;
+static D3D11_BOX box_b;
+static ID3D11Texture2D *box_tex;
+static int box_tw, box_th;
+static void clip_rect(D3D11_RECT *r);
+static void box_note(void)
+{
+    D3D11_RECT r;
+    clip_rect(&r);
+    if (r.right <= r.left || r.bottom <= r.top) return;
+    if (!box_have) { box_acc = r; box_have = 1; return; }
+    if (r.left < box_acc.left) box_acc.left = r.left;
+    if (r.top < box_acc.top) box_acc.top = r.top;
+    if (r.right > box_acc.right) box_acc.right = r.right;
+    if (r.bottom > box_acc.bottom) box_acc.bottom = r.bottom;
+}
+
 static void set_scissor(void)
 {
     D3D11_RECT r;
@@ -837,6 +860,7 @@ static void apply_state(void)
     set_target(G.render_buffer);
     set_scissor();
     batch_target = G.render_buffer;
+    if (G.layer == 2) box_note();
 }
 
 void d3d_flush(void)
@@ -990,6 +1014,10 @@ void d3d_lfb_sync_to_shadow(int buf)
     int idx = buf == 0 ? front_idx : 1 - front_idx, row;
     static int count;
     if (!ctx) return;
+    FSI(g_fs.readback++);
+#if NFS2_DEBUG
+    double t0 = gnow_ms();
+#endif
     d3d_flush();
     if (count++ < 10) glog("LFB read of GPU-rendered %s buffer: reading back from the GPU", buf ? "back" : "front");
     {   /* read the centred 4:3 box (p0.z, p0.w: u scale and offset; the whole target when 4:3) */
@@ -1006,6 +1034,7 @@ void d3d_lfb_sync_to_shadow(int buf)
         ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)rb_staging, 0);
     }
     G.gpu_newer[buf] = 0;
+    FSI(g_fs.readback_ms += gnow_ms() - t0);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1036,6 +1065,7 @@ void d3d_mirror_release(void)
     for (i = 0; i < 2; i++) { REL(mir_srv[i]); REL(mir_tex[i]); }
     REL(mmask_srv); REL(mmask_tex);
     mir_tw = mir_th = 0; mm_w = mm_h = 0; mir_saved = 0;
+    REL(box_tex); box_tw = box_th = 0; box_have = box_saved = 0;
 }
 
 int d3d_mirror_mask(int x, int y, int w, int h, const unsigned char *m, int src_x)
@@ -1134,6 +1164,41 @@ int d3d_mirror_restore(void)
     util_pass(ps_mirror, rt_rtv[idx], NULL, 0, 0, G.rt_w, G.rt_h, ds_off, mmask_srv, mir_srv[0], smp_point,
               c, mir_map, u, &r);
     ID3D11DeviceContext_PSSetShaderResources(ctx, 2, 1, &m);
+    G.gpu_newer[buf] = 1;
+    if (buf == 0) G.front_dirty = 1;
+    return 1;
+}
+
+/* op 0: save the mirror box's picture drawn so far this frame (1 if there is one); op 1: put it back */
+int d3d_box_keep(int op)
+{
+    int idx = draw_idx(), buf = G.render_buffer == 0 ? 0 : 1;
+    if (!ctx) return 0;
+    if (op == 0) {
+        box_saved = 0;
+        if (!box_have) return 0;
+        if (!box_tex || box_tw != G.rt_w || box_th != G.rt_h) {
+            REL(box_tex); box_tw = box_th = 0;
+            make_tex2d(G.rt_w, G.rt_h, DXGI_FORMAT_R8G8B8A8_UNORM, 0, D3D11_USAGE_DEFAULT, 0, &box_tex, NULL, NULL);
+            if (!box_tex) return 0;
+            box_tw = G.rt_w; box_th = G.rt_h;
+        }
+        d3d_flush();
+        box_b.left = box_acc.left < 0 ? 0 : box_acc.left; box_b.top = box_acc.top < 0 ? 0 : box_acc.top;
+        box_b.right = box_acc.right > G.rt_w ? G.rt_w : box_acc.right;
+        box_b.bottom = box_acc.bottom > G.rt_h ? G.rt_h : box_acc.bottom;
+        box_b.front = 0; box_b.back = 1;
+        if (box_b.right <= box_b.left || box_b.bottom <= box_b.top) return 0;
+        ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)box_tex, 0, box_b.left, box_b.top, 0,
+                                                  (ID3D11Resource *)rt_tex[idx], 0, &box_b);
+        box_saved = 1;
+        return 1;
+    }
+    if (!box_saved || box_tw != G.rt_w || box_th != G.rt_h) { box_saved = 0; return 0; }
+    box_saved = 0;
+    d3d_flush();
+    ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)rt_tex[idx], 0, box_b.left, box_b.top, 0,
+                                              (ID3D11Resource *)box_tex, 0, &box_b);
     G.gpu_newer[buf] = 1;
     if (buf == 0) G.front_dirty = 1;
     return 1;
@@ -1321,6 +1386,34 @@ static void osd_draw(int vx, int vy, int out_h)
 }
 #endif
 
+/* The options menu changed a setting (Release 9; gl_api.c nfs2glide_setting, called on the game's thread,
+ * which is also the drawing thread): lay the picture out again, pace again or switch the window, as the
+ * Release 7 debug keys and Alt+Enter do. Returns 0 if the change could not be made (the caller puts the
+ * old value back). */
+int d3d_setting_applied(int id)
+{
+    switch (id) {
+    case MS_WINDOWED: case MS_WINDOW_W:
+        win_apply_window();
+        return 1;
+    case MS_CRT:
+        if (G.cfg_crt && !crt_create()) return 0;
+        /* fall through */
+    case MS_WIDESCREEN: case MS_RENDER_H: case MS_INT_SCALE:
+        if (!dev) return 1;             /* not open yet: used when the screen opens */
+        resize_targets(); compute_view();
+        return 1;
+    case MS_VSYNC: case MS_FRAME_LIMIT:
+        if (G.hwnd) choose_sync(MonitorFromWindow(G.hwnd, MONITOR_DEFAULTTONEAREST));
+        return 1;
+    case MS_FOG:
+        G.cb.inv[3] = G.cfg_fog ? G.fog_mode_game : 0;   /* from the next frame */
+        G.dirty = 1;
+        return 1;
+    }
+    return 1;   /* read where it is used (each frame, view or race) */
+}
+
 #if NFS2_DEBUG
 /* Debug build only (Release 7 test aid, 28 Nov 2026): Ctrl+Shift+1 to 7 switch the Release 7
  * settings during a run, each logged, so one run covers them all; the normal build reads nfs2glide.ini only.
@@ -1494,6 +1587,7 @@ void d3d_swap(int interval)
     win_poll_keys();                                /* Alt+Enter in a race (gl_win.c) */
     d3d_flush();
     pace(interval);
+    box_have = box_saved = 0;                       /* the mirror box's picture is per frame */
     G.shown_wide = G.frame_wide; G.ck_frame = 0;    /* the frame now shown had the main view in it */
     G.frame_wide = 0;
     present_rt(1 - front_idx, interval > 0 ? G.sync_interval : 0);
