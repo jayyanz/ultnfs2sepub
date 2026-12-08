@@ -57,7 +57,7 @@ One package works on both platforms: our `glide2x.dll` checks which Windows it i
 in v7, world detail in v8, the options menu in v9) are for Windows 11 only, and on Windows 95 and 98
 the game should run as with v4.1, but no Windows 98 test was run for v6 to v9. If you have any
 problem with v9 on Windows 95 or 98, go back to
-[v4.1](https://github.com/jayyanz/ultnfs2sepub/releases/tag/v4.1), the last release tested there:
+[v4.1 (now 0.4.1)](https://github.com/jayyanz/ultnfs2sepub/releases/tag/0.4.1), the last release tested there:
 copy its `glide2x.dll` over ours.
 
 - Windows 95 or 98 (v4.1 tested on Windows 98 SE).

@@ -3,7 +3,7 @@
 **Windows 95 and 98: v7 is not tested there.** Its new features are for Windows 11 only, and on
 Windows 95 and 98 the game should run as with v4.1, but no Windows 98 test was run for this release
 (or for v6). If you have any problem with v7 on Windows 95 or 98, use
-[v4.1](https://github.com/jayyanz/ultnfs2sepub/releases/tag/v4.1), the last release tested there.
+[v4.1 (now 0.4.1)](https://github.com/jayyanz/ultnfs2sepub/releases/tag/0.4.1), the last release tested there.
 
 On Windows 11 the picture now has settings: vsync off or variable refresh for G-Sync and FreeSync
 screens, the game's full 64 frames a second, the game's own 480 lines or any other height, a CRT

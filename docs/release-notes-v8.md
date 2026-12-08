@@ -3,7 +3,7 @@
 **Windows 95 and 98: v8 is not tested there.** Its new features are for Windows 11 only, and on
 Windows 95 and 98 the game should run as with v4.1, but no Windows 98 test was run for this release
 (or for v6 and v7). If you have any problem with v8 on Windows 95 or 98, use
-[v4.1](https://github.com/jayyanz/ultnfs2sepub/releases/tag/v4.1), the last release tested there.
+[v4.1 (now 0.4.1)](https://github.com/jayyanz/ultnfs2sepub/releases/tag/0.4.1), the last release tested there.
 
 On Windows 11 the world now goes further: the track is drawn twice as far ahead by default, nothing is
 missing at the sides of a wide screen any more, and there are settings for the track's and the other
